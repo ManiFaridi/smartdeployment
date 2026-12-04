@@ -1,5 +1,9 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
+> Historical source-review findings follow. On 4 December, the functional candidate was exercised in Chromium 158 with axe-core 4.14.1 (WCAG 2 A/AA and 2.1 A/AA). Eleven main views and the credential dialog reported zero violations; several views had incomplete contrast checks and remain subject to visual review. The discovered scrollable `<pre>` keyboard issue was fixed and the detail dialog retested with zero violations/incomplete checks; Escape returned focus to its View button. This is not a full WCAG certification, four-browser pass or approved-wireframe comparison. Current evidence and limitations are in the review packet and [REVIEW-DECISIONS.md](REVIEW-DECISIONS.md); the historical line numbers and counts below do not describe the changed candidate.
+
+> CR01 review update (2026-12-04): the findings below describe the earlier source review and are retained as a baseline, not the current pass/fail report. Current changes add input-purpose autocomplete, exposed menu/raw/current-navigation state, inert modal background, a broader focus trap, and focus restoration after close and async actions. Live verification/close focus checks passed in the ChatGPT in-app browser. Full axe, keyboard-flow, language completeness, contrast and Chrome/Firefox/Safari/Edge acceptance remain unverified. These changes do not constitute WCAG/BITV conformance.
+
 # OCM W-Stack UI: accessibility review (WCAG 2.1 AA)
 
 ## Scope and method

@@ -2,6 +2,8 @@
 
 # OCM W-Stack: helper services replaceable by ORCE, with effort calculation
 
+> The effort figures below are the historical contractor estimate, not newly approved estimates. The 4 December functional candidate implements owned-tenant issuer bootstrap and endpoint repair in ORCE; the managed registration CronJob remains in the full-stack path. No removal or replacement of all native helper services is claimed. See [REVIEW-DECISIONS.md](REVIEW-DECISIONS.md).
+
 | Item | Value |
 |---|---|
 | Change request | CR01, item 2 (FACIS ESB ICAM, contract identifier `FACIS.ESB_ICAM`) |

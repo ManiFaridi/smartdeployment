@@ -45,7 +45,7 @@ Example hostnames in this guide: `ocm-ionos.facis.cloud` (IONOS) and `ocm-osc.fa
 
 - **PCM integration is excluded** (CR01 activity breakdown and timeline v5.0 of 26 June 2026, section 2.2). The runtime refuses a configuration with `pcm.enabled` (`config` library in `flows.json`), `/orce/ui-api/v1/auth/config` reports `features.pcm: false`, and `validate` checks this value.
 - **Vue instead of React.** The realization offer in CR01, which the principal accepted, names ORCE, uibuilder, Vue 3 and MongoDB as the stack. The UI uses the Vue 3.5.13 runtime build served by uibuilder 7.5.0. There is no compiled front-end build; the files under `charts-runtime/files/ui/` are delivered as they are.
-- **No dedicated container image.** CR01 and plan v5.0 (phase 8) name Helm/Docker packaging for the UI bundle. This release delivers the Helm charts and the ORCE node package; the application runs on the stock `ecofacis/xfsc-orce:2.0.15` image and installs its npm dependencies at the first start of each release (see `docs/ADR.md`, ADR-003). A dedicated image needs a container registry agreed with the principal and is proposed as a follow-up.
+- **Container packaging.** `image/Dockerfile` and its npm lockfile build an ORCE image with UI dependencies installed at build time. Select its immutable reference with `runtimeImage` (CLI) or `image` (runtime Helm values), and an existing registry pull Secret when needed. The stock ORCE image remains the default for compatibility. Registry publication and the FACIS release tag are separate release steps.
 - Automatic certificate issuance (ACME/cert-manager issuer) is not used: the upstream `INFRA/network/cluster-issuer` and `INFRA/network/bind9` applications are excluded and only an uploaded certificate is supported.
 - Removal of the whole stack is not automated; `teardown` removes only the tenant Helm release (see [Operations](#operations)).
 
@@ -353,7 +353,7 @@ Credentials are separate from the configuration: `kubeconfig`, `tlsCertificate`,
 
 **Back up the AES key.** Back up Secret `ocm-orce-runtime` encrypted and offline, together with the MongoDB backup. Without `offerKey`, pending clearing credentials cannot be decrypted and issued CSRF tokens become invalid. Without `credentialSecret`, Node-RED credentials of the application ORCE cannot be read. If the Secret is lost, a new deployment creates new keys and the old encrypted data is unusable.
 
-**Logs contain sensitive data.** Output 3 (`msg.payload`, `msg.filename`) and the log directory (`<userDir>/ocm-deployer-logs`, or **Log directory**) contain raw command output, including Kubernetes Secret reads such as `ocm-orce-runtime` and the TLS Secret in base64. Helm recovery backups in `<userDir>/ocm-deployer-backups` contain Helm release data. Keep these files private (they are written with mode 0600), keep them out of Git and delete them when they are no longer needed. The Debug sidebar may show parts of output 3, so prefer a File node.
+**Deployment logs contain metadata only.** Output 3 and the persistent log directory retain command names, phases, timing, exit codes, byte counts and classified diagnostics. Raw command output, arguments, Secret documents and arbitrary error text are excluded. Raw output needed by the deployer stays in its private temporary operation directory and is removed on exit. Reconstructed logs from interrupted older runs also exclude raw files; existing legacy raw files are not retroactively erased. Review and remove legacy logs through your retention procedure. Helm recovery backups in `<userDir>/ocm-deployer-backups` still contain sensitive release data and require restricted access and appropriate retention; they are not deployment logs.
 
 **Credentials are never sent by e-mail or chat.** Hand over passwords, tokens, kubeconfigs and private keys only through the agreed secret-sharing channel. Never put them in tickets, evidence files, e-mails or chats.
 
@@ -557,22 +557,22 @@ The UI shows the code with the HTTP status and a request ID; look the request up
 | Argo CD manifest | `argoproj/argo-cd` commit `c9c369efcc5b2a0bd720803f8d14a1c3eaddf579` |
 | Helm pins | external-dns 1.23.0, opentelemetry-collector 0.177.0, kube-prometheus-stack 92.13.1, loki 7.5.0, tempo 1.24.4, jaeger 4.16.1, promtail 6.17.1 |
 | Reviewed operator (informational, not used by the scripts) | `eclipse-xfsc/kubernetes-operator` commit `25536da670e3ed5a9b300378b8880a6ce8dd6c48`, image 2.4.2, chart 2.4.2-helm |
-| Retrieval recovery contract | `credential-retrieval-service` 1.1.5 and 1.1.7-alpha with fixed digests |
+| Retrieval recovery contract | `credential-retrieval-service` 1.1.5 and 1.1.7 with fixed digests |
 | BDD | behave 1.3.3 and the pins in `test/bdd/requirements.txt` |
 
 Version strings that do not follow 12.6.4: the `charts-gateway` and `charts-dashboards` chart versions (12.4.0, separate charts that did not change) and the marker field `ocmCompatibility` (12.4.0, an internal compatibility marker of the deployer).
 
 ## Known limitations and open upstream issues
 
-**By design, not limitations:** revocation is available only for credentials issued by the own tenant, because only the issuer holds the status list; other credentials report `CREDENTIAL_NOT_REVOCABLE`. Each instance accepts offers and invitations only from its own tenant host (item 4 below).
+**By design, not limitations:** revocation is available only for credentials issued by the own tenant, because only the issuer holds the status list; other credentials report `CREDENTIAL_NOT_REVOCABLE`. Each instance accepts offers and invitations from its own tenant host and explicitly configured `peerHosts` (item 4 below).
 
 1. **Well-Known service database error (nullable timestamps)**: an open upstream issue in the Well-Known service. It affects the registration of issuer metadata on new tenants. Symptoms can include a failing `issuer-metadata` check in `validate` and issuer-tenant errors in the UI. Reported upstream in the issue tracker of [eclipse-xfsc/oid4-vci-vp-well-known-service](https://github.com/eclipse-xfsc/oid4-vci-vp-well-known-service/issues).
-2. **Status List issues**: open upstream issues concern status URLs, unsigned responses, missing format headers, compression and the NATS status check. They limit revocation, the display of revocation status and status-aware verification. The UI shows "Status not checked" or "not revocable" instead of a status it cannot confirm. Verification reports status as not checked or not separately reported. Reported upstream in the issue tracker of [eclipse-xfsc/statuslist-service](https://github.com/eclipse-xfsc/statuslist-service/issues).
-3. **`jwt_vc_json` verification is not supported**. The verify adapter accepts only `ldp_vc` and `dc+sd-jwt` and returns `unsupported` / `UNSUPPORTED_FORMAT` for other formats. Retrieval currently rejects JSON credentials such as DeveloperCredential (`RETRIEVAL_CREDENTIAL_FORMAT_UNSUPPORTED`). The pinned Retrieval image `1.1.7-alpha` (built 8 October 2026) predates the upstream fix for JSON/LDP credentials (eclipse-xfsc/oid4-vci-credential-retrieval-service pull request #14, merged 11 October, contained in tag `v1.1.7`). Upgrading the pin is a follow-up that must be tested on a sandbox first.
-4. **Offers and relationships are accepted only from the own tenant host** (zero-trust default). `offerIssuerHosts` and `relationshipHosts` contain only the tenant host (`deployment/templates/runtime-config.json`); an allow-list for other hosts is not configurable in this release. Each instance (OSC, IONOS) is therefore independent, and offers or invitations from another instance are rejected (`OFFER_ISSUER_NOT_ALLOWED`, `RELATIONSHIP_HOST_NOT_ALLOWED`).
-5. **Clearing Center uses the Gaia-X lab endpoint** `https://compliance-dispatcher.lab.gaia-x.eu/v3`. It is a fixed default and cannot be set through the deployer. It needs three existing signed Gaia-X input credentials (`gx:LegalPerson`, `gx:VatID`, `gx:Issuer`). Lab availability and its metadata affect results.
+2. **Native Status compatibility**: the default upstream images still have interoperability gaps. The optional native review builds fix the Signer verification endpoint/format and signed Token Status List encoding. The adapter requests that signed representation for locally managed Token, StatusList2021 and Bitstring entries, including legacy native entries lacking the `Entry` suffix. Issuer/origin/path ownership checks remain required. This is native transport compatibility, not a claim that the upstream JSON-LD status-list publication conforms to W3C VC v2. Status unavailable is displayed explicitly and prevents a successful overall verification.
+3. **`jwt_vc_json` verification is not supported**. The verify adapter accepts only `ldp_vc` and `dc+sd-jwt`. Retrieval recovery now pins upstream `v1.1.7`, including the JSON/LDP response fix. An accepted offer is confirmed through exact-payload Storage readback; the UI does not write a second copy while the native storage event is in flight.
+4. **Peer interoperability requires native instances**. CLI `peerHosts` configures exact hosts for offers and invitations. An allow-listed hostname alone does not establish a second OCM instance, a working DIDComm connection, or four business issuance templates. Those flows require independent native acceptance evidence.
+5. **Clearing Center prerequisites**. `clearingCenterUrl` can override the existing Gaia-X lab default through CLI configuration. The exchange still requires appropriate signed `gx:LegalPerson`, `gx:VatID` and `gx:Issuer` input credentials and a mutually agreed working endpoint. An endpoint acknowledgement does not prove acquisition or storage.
 6. **Editor exposure**: `/orce/editor/` is routed publicly together with `/orce/` (see [Security notes](#security-notes)).
-7. **Credential refresh endpoint cannot be configured** (see [Configuration reference](#configuration-reference)). No working native refresh contract has been established for the pinned issuer service.
+7. **Credential refresh contract remains external**. CLI `credentialRefreshUrl` reaches the existing runtime refresh adapter. No working native reissuance contract is established for the pinned issuer. The UI must not claim renewed validity based only on submission.
 8. Single replicas: `ocm-orce` and the embedded MongoDB have one replica each. Pod restarts and maintenance of their zone cause downtime.
 9. Runtime dependencies are installed with `npm install` at the first pod start of each release. Transitive versions are not locked, and `registry.npmjs.org` must be reachable.
 10. A fresh, dedicated cluster is required (see [Cluster requirements](#cluster-requirements)).
@@ -599,6 +599,64 @@ Version strings that do not follow 12.6.4: the `charts-gateway` and `charts-dash
 - Acceptance procedure: [docs/ACCEPTANCE-TEST-CHECKLIST.md](docs/ACCEPTANCE-TEST-CHECKLIST.md)
 
 Source layout: `ocmwstack.js` / `ocmwstack.html` (node runtime and editor), `deploy.sh` and `deployment/` (procedure, jq filters, upstream patch, templates), `charts-runtime/` (application ORCE, MongoDB, flows, UI), `charts-gateway/` (Kyverno policies), `charts-dashboards/` (optional dashboard routes), `upstream-lock.json`, `test/bdd/`.
+
+## Explicit native integrations
+
+CLI configuration accepts `peerHosts`, an array of exact peer DNS hostnames,
+to permit offers and invitations from selected OCM instances. It does not grant
+local revocation rights over peer credentials. An empty array keeps the current
+tenant-only default. Each peer still needs a working native issuance and
+connection service; accepting its hostname is not evidence of interoperability.
+
+`credentialRefreshUrl` accepts an HTTP(S) URL containing `{credentialId}` in the
+path or query; optional placeholders are `{tenantId}`, `{accountId}`, and
+`{groupId}`. Embedded credentials, fragments and placeholders in the authority
+are rejected. `clearingCenterUrl` accepts an HTTPS DNS URL with a non-root path,
+no port, credentials, query, fragment or trailing slash. These settings reach
+the existing runtime adapters during installation. Leave them empty to preserve current behavior.
+A refresh endpoint acknowledgement is still not proof of renewed validity or
+storage; use the live acceptance flow to establish that native contract.
+
+## Native review images
+
+For a UI-only deployment into an empty namespace with existing native services,
+use [Standalone UI installation](docs/UI-BUNDLE.md). This adds automatic rollback,
+idempotent repeat installation and explicit purge of a disposable UI namespace.
+
+CLI deployment configuration accepts `nativeImageOverrides` for `signer`,
+`sdjwt`, `status`, `contentsigner`, `storage`, `didcomm`, and `retrieval`. Each entry supplies `repository`, `name`, and a `tag`
+including `@sha256:<64 lowercase hex characters>`, with an optional existing
+`pullSecrets` Secret name. These opt-in values are merged into native Helm
+overrides for preflight, deployment and repair, so Argo reconciliation preserves
+the selected builds. No review registry or image is enabled by default. Create
+registry credentials in the `ocm-wstack` namespace outside the configuration;
+never put a registry password in this object. The pinned SD-JWT chart needs the
+generated, image-scoped pull-secret compatibility policy. Selecting a native
+review build is a deviation from F-09's unchanged-image condition; obtain an
+explicit acceptance decision or merge the fixes upstream before asserting F-09.
+
+Build and record each native source revision, patch, test results and image
+digest before selecting it. Restoring the previous object restores the previous
+image selection on the next repair; database changes need their own migration
+and rollback procedure.
+
+## Large credential collections
+
+`trustedStatusIssuers` optionally lists peer objects with `publicOrigin`, `tenant`
+and `issuerDids`. Only those explicitly configured peer status endpoints can be
+read. Credential list, detail and verification read fresh native state; peer
+credentials never acquire local revocation rights. A failed status read is shown
+as unchecked, rather than reusing a previous result. Open detail dialogs refresh
+alongside the list after live hints, including hints received during an action.
+
+Native renewal preserves claims and the original holder, verifies an active
+local status and requests a new signed validity period. Accept the new offer to
+complete it. The optional `credentialRefreshUrl` integration remains available
+for operators with a separate native refresh contract.
+
+List status checks coalesce identical native list/index references within one request. A later request always checks again, so a revocation is never hidden by a cross-request cache. Unresolved status remains explicit when the request budget is exhausted. This optimization helps stored copies of one credential; it does not establish performance for 1,000 different native status entries.
+
+The pinned native Storage API retrieves and decrypts the entire account collection before filtering. The current detail adapter uses that contract as well. A native per-record read or native pagination contract is required to remove that scaling cost without retaining credential data in the UI database.
 
 ## Test evidence
 

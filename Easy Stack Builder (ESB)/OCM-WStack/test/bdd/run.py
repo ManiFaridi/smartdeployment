@@ -13,7 +13,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 PROJECT = ROOT.parents[1]
-COUNTS = {'core': 15, 'credential': 3, 'clearing': 1, 'refresh': 1}
+COUNTS = {'core': 15, 'credential': 3, 'clearing': 1, 'refresh': 1, 'functional': 19}
+TAGS = {'functional': ('core', 'credential', 'refresh')}
 
 
 def git(*arguments):
@@ -34,11 +35,11 @@ def main():
     args = parser.parse_args()
     if not args.check:
         required = ['OCM_BASE_URL', 'OCM_USERNAME', 'OCM_PASSWORD']
-        if args.suite in ('credential', 'refresh'):
+        if args.suite in ('credential', 'refresh', 'functional'):
             required += ['OCM_CREDENTIAL_ID']
         if args.suite == 'clearing':
             required += ['OCM_CLEARING_INPUTS_FILE']
-        if args.suite == 'refresh':
+        if args.suite in ('refresh', 'functional'):
             required += ['OCM_REFRESH_BODY_FILE']
         missing = [name for name in required if not os.environ.get(name)]
         if missing:
@@ -71,7 +72,8 @@ def main():
                       for p in ROOT.rglob('*') if p.is_file()
                       and '__pycache__' not in p.parts and p.suffix != '.pyc'}
     report = output / 'behave.json'
-    arguments = [str(ROOT / 'features'), '--tags', '@' + args.suite,
+    selected_tags = TAGS.get(args.suite, (args.suite,))
+    arguments = [str(ROOT / 'features'), '--tags', ' or '.join('@' + tag for tag in selected_tags),
                  '--format', 'json', '--outfile', str(report), '--no-snippets']
     if args.check:
         arguments += ['--dry-run']
@@ -84,7 +86,7 @@ def main():
         exit_code = behave_main(arguments)
         features = json.loads(report.read_text())
         scenarios = [item for feature in features for item in feature.get('elements', [])
-                     if item.get('type') == 'scenario' and args.suite in item.get('tags', [])]
+                     if item.get('type') == 'scenario' and any(tag in item.get('tags', []) for tag in selected_tags)]
         if len(scenarios) != COUNTS[args.suite]:
             raise AssertionError('Selected scenario count is incorrect.')
         names = [item['name'] for item in scenarios]
