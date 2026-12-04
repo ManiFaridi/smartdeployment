@@ -132,6 +132,10 @@ const locales = {
     "outcome": "Outcome",
     "requestId": "Request ID",
     "operationId": "Operation ID",
+    "offerId": "Offer ID",
+    "offerReady": "Offer ready for acceptance",
+    "offerAccepted": "Accepted",
+    "offerRejected": "Rejected",
     "degraded": "Live updates are unavailable. The current view refreshes through the service APIs.",
     "connection": "Connection",
     "connected": "Connected",
@@ -486,6 +490,10 @@ const locales = {
     "outcome": "Ergebnis",
     "requestId": "Anfrage-ID",
     "operationId": "Vorgangs-ID",
+    "offerId": "Angebots-ID",
+    "offerReady": "Angebot zur Annahme bereit",
+    "offerAccepted": "Angenommen",
+    "offerRejected": "Abgelehnt",
     "degraded": "Live-Aktualisierungen sind nicht verfügbar. Die Ansicht wird über die Dienst-APIs aktualisiert.",
     "connection": "Verbindung",
     "connected": "Verbunden",
@@ -840,6 +848,10 @@ const locales = {
     "outcome": "Résultat",
     "requestId": "Identifiant de requête",
     "operationId": "Identifiant d’opération",
+    "offerId": "Identifiant d’offre",
+    "offerReady": "Offre prête à être acceptée",
+    "offerAccepted": "Acceptée",
+    "offerRejected": "Refusée",
     "degraded": "Les mises à jour en direct sont indisponibles. La vue est actualisée via les API des services.",
     "connection": "Connexion",
     "connected": "Connecté",
@@ -1533,9 +1545,11 @@ const ReceiveCredentialsView = {
             credential
           });
         })]),
-        lifecycleResults(), s.result?.upstreamRequestId ? h('div', {
+        lifecycleResults(), s.result && (s.result.requestId || s.result.upstreamRequestId) ? h('div', {
           class: 'banner'
-        }, [h('strong', t('requestId') + ': ' + s.result.upstreamRequestId), s.result.accepted ===
+        }, [s.result.upstreamRequestId ? h('p', t('offerId') + ': ' + s.result.upstreamRequestId) : null,
+          s.result.requestId ? h('p', t('operationId') + ': ' + s.result.requestId) : null,
+          s.result.accepted ===
           true ? h('p', t(s.result.storageConfirmation === 'confirmed' ? 'acceptedStored' :
             'acceptedAwaitingStorage')) : null, s.result.code ? h('p', t(s.result.code)) : null, s
           .result.storageError ? h('p', s.result.storageError) : null
@@ -1544,7 +1558,7 @@ const ReceiveCredentialsView = {
           'tr', {
             key: o.requestId
           }, [h('td', o.issuer || t('unknown')), h('td', o.credentialConfigurationIds?.join(', ')),
-            h('td', pill(o.state)), h('td', {
+            h('td', pill(({received: 'offerReady', accepted: 'offerAccepted', rejected: 'offerRejected'})[o.state] || o.state)), h('td', {
               class: 'actions'
             }, [button('accept', () => mutate(ocmPath('/offers/' + encodeURIComponent(o
               .requestId) + '/accept'), 'POST', {

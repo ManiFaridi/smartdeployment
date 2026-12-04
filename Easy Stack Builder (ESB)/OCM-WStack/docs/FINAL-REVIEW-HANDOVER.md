@@ -35,6 +35,13 @@ Check on the candidate:
 Run the local regressions with `node --test test/*.test.js test/*.test.mjs`.
 The CI workflow includes the field-validation regressions and chart asset packaging.
 
+Receive-offer receipts distinguish the stable native offer ID from the current
+durable operation ID. Import and acceptance of the same offer must have different
+operation IDs that match their audit records. A pending imported offer is labelled
+as ready for acceptance, not as a credential already received. The EN/DE/FR labels
+for accepted and rejected offers are localized separately from credential states.
+Raw credential import also displays its operation ID even without an offer ID.
+
 ## A full fresh installation needs its own cluster
 
 `deploy.sh deploy` owns fixed namespaces (`ocm-wstack`, `argocd`, `infrastructure`,
