@@ -14,6 +14,20 @@ function fixture(){
  a.call=async()=>{mutations++;throw Error('Unexpected mutation');};
  return {a,libs,raw,config,peer,setState:s=>state=s,counts:()=>({reads,mutations})};
 }
+
+test('a separately hosted UI keeps local status ownership bound to the configured native issuer',()=>{
+ const {credentials}=load(['errors','credentials']);
+ const config={publicOrigin:'https://ui.example:8444',issuerPublicOrigin:'https://issuer.example',
+   tenant:'tenant',issuerDids:['did:web:issuer.example']};
+ const raw={issuer:'did:web:issuer.example',credentialStatus:{type:'BitstringStatusList',
+   statusPurpose:'revocation',statusListCredential:'https://issuer.example/api/status/7',statusListIndex:3}};
+ assert.equal(credentials.statusRef(raw,config).listId,'7');
+ raw.credentialStatus.statusListCredential='https://ui.example:8444/api/status/7';
+ assert.throws(()=>credentials.statusRef(raw,config),{code:'STATUS_NOT_MANAGED_HERE'});
+ raw.credentialStatus.statusListCredential='https://issuer.example/api/status/7';
+ raw.issuer='did:web:peer.example';
+ assert.throws(()=>credentials.statusRef(raw,config),{code:'STATUS_NOT_MANAGED_HERE'});
+});
 test('configured peer status is fresh in verification, list and detail while local revocation stays unavailable',async()=>{
  const f=fixture();
  assert.equal((await f.a.verify({},'peer')).overall,'valid');

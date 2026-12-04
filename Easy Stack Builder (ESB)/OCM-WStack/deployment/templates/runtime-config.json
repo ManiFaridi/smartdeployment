@@ -39,6 +39,7 @@
   },
   "issuerBootstrapUrl": "http://dummycontentsigner.ocm-wstack.svc.cluster.local:8080",
   "managedUpstreamTenant": true,
+  "issuerPublicOrigin": "@TENANT_URL@",
   "issuerCredentialEndpoint": "@TENANT_URL@/api/credential",
   "credentialTypes": []
 }

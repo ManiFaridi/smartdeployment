@@ -26,7 +26,16 @@ Prepare two private JSON files outside the source checkout:
    at the intended native tenant. Include native namespaces in `nativeNamespaces`
    when they differ from the new UI namespace. The shared `infrastructure`
    namespace is already allowed. Set `issuerCredentialEndpoint` to the actual
-   native public route, not a guessed URL. Use `managedUpstreamTenant: true` when
+   native public route, not a guessed URL. When UI and issuer origins differ,
+   set `issuerPublicOrigin` to the issuer's actual HTTPS origin (including its
+   port, with no path or trailing slash). It defaults to `publicOrigin` for a
+   colocated UI. Registration checks use this issuer origin for issuer identity,
+   authorization servers, nonce, status and schema endpoints; `publicOrigin`
+   continues to identify the UI for session/origin handling. An external tenant
+   mismatch remains an error and does not trigger a write.
+   Local status ownership uses the same issuer origin together with the configured
+   tenant and issuer DIDs; moving the UI does not grant local revocation of peer credentials.
+   Use `managedUpstreamTenant: true` when
    the platform owns tenant registration.
 2. `ui-secrets.json`: a Kubernetes `v1/List` of Secrets in that same namespace.
    Include `ocm-orce-runtime` of type `Opaque`, containing `secrets.json` and
