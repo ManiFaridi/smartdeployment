@@ -176,7 +176,7 @@ class CrossOCM:
         # A fresh peer-generated invitation avoids changing existing main-to-peer relationships.
         before = {side: self.relationship_inventory(side) for side in (0, 1)}
         offer = self.call(1, 'POST', '/relationships/invitations', {})
-        self.call(0, 'POST', '/relationships/accept', {'invitation': offer['invitation']})
+        receipt = self.call(0, 'POST', '/relationships/accept', {'invitation': offer['invitation']})
         found = []
         for side in (0, 1):
             deadline = time.monotonic() + 10
@@ -190,6 +190,8 @@ class CrossOCM:
             assert key not in self.relationship_baselines[side]
             self.connections.append((side, key))
             found.append((side, key))
+        assert receipt.get('relationshipConfirmation') == 'confirmed', 'Native connection readback was not confirmed.'
+        assert receipt.get('peer') == found[0][1], 'Acceptance returned a routing DID instead of the connection key.'
         return found
 
     def manage_connections(self, connections):

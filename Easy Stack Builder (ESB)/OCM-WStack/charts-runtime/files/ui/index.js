@@ -309,6 +309,7 @@ const locales = {
     "nativeVerificationFailure": "The native service could not complete verification. This is not a valid or invalid verdict.",
     "statusHelp": "Status not checked means the native Status service has not confirmed this credential’s lifecycle state. It does not mean active or revoked. The reason appears beside each unchecked record.",
     "nativeRevokeConfirmed": "Revocation confirmed by the native Status service. The local copy is retained.",
+    "relationshipAcceptedUnconfirmed": "The native service accepted the invitation, but its connection record could not be confirmed. Do not accept it again. Ask a reader to check Relationships.",
     "requestedBy": "Requested by",
     "password": "Password",
     "changePassword": "Change password",
@@ -659,6 +660,7 @@ const locales = {
     "nativeVerificationFailure": "Der native Dienst konnte die Prüfung nicht abschließen. Dies ist kein Gültigkeitsurteil.",
     "statusHelp": "Status nicht geprüft bedeutet, dass der native Status-Dienst den Lebenszyklusstatus nicht bestätigt hat. Der Grund steht beim Eintrag.",
     "nativeRevokeConfirmed": "Widerruf vom nativen Status-Dienst bestätigt. Die lokale Kopie bleibt erhalten.",
+    "relationshipAcceptedUnconfirmed": "Der native Dienst hat die Einladung angenommen, aber der Verbindungseintrag konnte nicht bestätigt werden. Nicht erneut annehmen. Lassen Sie Beziehungen durch eine leseberechtigte Person prüfen.",
     "requestedBy": "Angefordert von",
     "JSON_CONTENT_TYPE_REQUIRED": "Verwenden Sie application/json für diese Anfrage.",
     "REQUEST_BODY_UNAVAILABLE": "Der Anfrageinhalt konnte nicht gelesen werden.",
@@ -1012,6 +1014,7 @@ const locales = {
     "nativeVerificationFailure": "Le service natif n’a pas pu terminer la vérification. Ce résultat ne détermine pas la validité.",
     "statusHelp": "Statut non vérifié signifie que le service Status natif n’a pas confirmé l’état du cycle de vie. La raison apparaît à côté de chaque entrée.",
     "nativeRevokeConfirmed": "Révocation confirmée par le service Status natif. La copie locale est conservée.",
+    "relationshipAcceptedUnconfirmed": "Le service natif a accepté l’invitation, mais sa connexion n’a pas pu être confirmée. Ne l’acceptez pas à nouveau. Demandez à une personne autorisée de vérifier les relations.",
     "requestedBy": "Demandé par",
     "JSON_CONTENT_TYPE_REQUIRED": "Utilisez application/json pour cette requête.",
     "REQUEST_BODY_UNAVAILABLE": "Le contenu de la requête est indisponible.",
@@ -1311,7 +1314,7 @@ const RelationshipsView = {
             () => mutate('/relationships/' + encodeURIComponent(x.did), 'DELETE'),
             'danger')] : [])])]))), s.result?.invitation ? h('div', {
           class: 'card'
-        }, [h('pre', s.result.invitation), button('copyInvitation', () => act(() => navigator
+        }, [h('pre', s.result.invitation), pre({state: s.result.state, requestId: s.result.requestId}), button('copyInvitation', () => act(() => navigator
           .clipboard.writeText(s.result.invitation)))]) : s.result ? pre(s.result) : null
       ];
     };
@@ -1955,7 +1958,10 @@ const App = {
     async function mutate(path, method = 'POST', body = {}, confirmKey = 'confirm') {
       if (!confirm(t(confirmKey))) return;
       await act(async () => {
+        s.result = null;
         s.result = await api(path, method, body);
+        if (path === '/relationships/accept' && s.result?.relationshipConfirmation === 'confirmed')
+          s.direct.peerDid = s.result.peer;
         if (method === 'DELETE' && s.detail) close();
         s.notice = ['unknown', 'dispatching'].includes(s.result?.state) ? t('outcomeUnknown') : path
           .includes('/offers/') && path.endsWith('/accept') ? t(s.result?.storageConfirmation ===
@@ -1969,6 +1975,8 @@ const App = {
           };
           s.detail.revocationConfirmed = true;
         }
+        if (path === '/relationships/accept' && s.result?.relationshipConfirmation === 'unconfirmed')
+          s.notice = t('relationshipAcceptedUnconfirmed');
         await load(true);
       });
     }
@@ -2427,7 +2435,8 @@ const App = {
       }
       if (s.result) rows.push(card('directResult', [s.result.overall === 'valid' ? h('h4', t('verifiedSuccessfully')) : null,
         s.result.overall && s.result.overall !== 'valid' ? h('h4', t('overall') + ': ' + t(s.result.overall)) : null,
-        pre(s.result.invitation || s.result)]));
+        pre(s.result), s.result.invitation ? button('copyInvitation', () => act(() =>
+          navigator.clipboard.writeText(s.result.invitation))) : null]));
       return rows;
     }
 
