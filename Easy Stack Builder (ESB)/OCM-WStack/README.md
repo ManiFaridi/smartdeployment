@@ -699,7 +699,9 @@ the complete native databases or produce a clean installation.
 
 Evidence includes `behave.json`, JUnit, source hashes and
 `cross-ocm-cleanup.json`. No scenario retry or skip is allowed. A failed login is
-not retried by dependent scenarios. Normal account rate limits still apply when
+not retried by dependent scenarios. First attempts are paced at most twice per
+second per OCM to stay below the runtime's 180-request/minute account limit;
+this never retries a failed request. Normal login limits still apply when
 scheduling several runs. CI checks the bindings and failure-path harness without
 live credentials; the live run requires the two explicit configured tenants.
 This adds reproducible F-06/F-07 API evidence; it does not close the full F-01–F-08

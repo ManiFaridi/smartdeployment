@@ -47,8 +47,15 @@ class CrossOCM:
         self.relationship_baselines = {}
         self.credentials = []
         self.connections = []
+        self.next_request = [0.0, 0.0]
 
     def request(self, side, method, path, body=None):
+        # Bound test traffic below the runtime's 180 requests/minute account limit.
+        # This schedules first attempts; failures are never retried.
+        delay = self.next_request[side] - time.monotonic()
+        if delay > 0:
+            time.sleep(delay)
+        self.next_request[side] = time.monotonic() + 0.5
         return self.clients[side].request(method, path, body=body, csrf=method != 'GET',
                                           key=uuid.uuid4().hex if method != 'GET' else None)
 
@@ -203,7 +210,8 @@ class CrossOCM:
 
     def cleanup(self):
         report = {'passed': True, 'credentialsCreated': len(self.credentials),
-                  'connectionsCreated': len(self.connections), 'errors': [], 'baselineCounts': {}}
+                  'connectionsCreated': len(self.connections), 'errors': [], 'baselineCounts': {},
+                  'baselineCredentialHashes': {str(side): hashes for side, hashes in self.baselines.items()}}
 
         def attempt(label, action):
             try:

@@ -30,6 +30,18 @@ class CrossOCMTests(unittest.TestCase):
         self.assertEqual(fixture.clients[0].request.call_count, 1)
         fixture.clients[1].request.assert_not_called()
 
+    def test_requests_are_paced_per_origin_without_replaying_failure(self):
+        fixture = self.fixture()
+        fixture.clients[0].request.return_value = SimpleNamespace(status=429)
+        with patch('cross_ocm.time.monotonic', side_effect=[10, 10, 10.1, 10.5, 10.5, 10.5]), patch('cross_ocm.time.sleep') as sleep:
+            self.assertEqual(fixture.request(0, 'GET', '/credentials').status, 429)
+            self.assertEqual(fixture.request(0, 'GET', '/relationships').status, 429)
+            fixture.request(1, 'GET', '/credentials')
+            sleep.assert_called_once()
+            self.assertAlmostEqual(sleep.call_args.args[0], 0.4)
+        self.assertEqual(fixture.clients[0].request.call_count, 2)
+        self.assertEqual(fixture.clients[1].request.call_count, 1)
+
     def test_scenario_scope_reuses_the_suite_fixture(self):
         state = {}
         with patch.object(cross_ocm_steps, 'CrossOCM') as factory:
