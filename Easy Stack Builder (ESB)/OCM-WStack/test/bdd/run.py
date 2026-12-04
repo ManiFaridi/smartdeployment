@@ -13,7 +13,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 PROJECT = ROOT.parents[1]
-COUNTS = {'core': 15, 'credential': 3, 'clearing': 1, 'refresh': 1, 'functional': 19}
+COUNTS = {'core': 15, 'credential': 3, 'clearing': 1, 'refresh': 1, 'functional': 19,
+          'cross-ocm': 9}
 TAGS = {'functional': ('core', 'credential', 'refresh')}
 
 
@@ -41,6 +42,9 @@ def main():
             required += ['OCM_CLEARING_INPUTS_FILE']
         if args.suite in ('refresh', 'functional'):
             required += ['OCM_REFRESH_BODY_FILE']
+        if args.suite == 'cross-ocm':
+            required += ['OCM_ISSUER_DID', 'OCM_PEER_BASE_URL', 'OCM_PEER_USERNAME',
+                         'OCM_PEER_PASSWORD', 'OCM_PEER_ISSUER_DID']
         missing = [name for name in required if not os.environ.get(name)]
         if missing:
             parser.error('Missing environment variables: ' + ', '.join(missing))
@@ -74,7 +78,8 @@ def main():
     report = output / 'behave.json'
     selected_tags = TAGS.get(args.suite, (args.suite,))
     arguments = [str(ROOT / 'features'), '--tags', ' or '.join('@' + tag for tag in selected_tags),
-                 '--format', 'json', '--outfile', str(report), '--no-snippets']
+                 '--format', 'json', '--outfile', str(report), '--no-snippets',
+                 '-D', 'evidence_dir=' + str(output)]
     if args.check:
         arguments += ['--dry-run']
     else:
@@ -102,6 +107,10 @@ def main():
             steps = [step for item in scenarios for step in item.get('steps', [])]
             if not steps or any(step.get('result', {}).get('status') != 'passed' for step in steps):
                 raise AssertionError('Every selected step must execute successfully.')
+            if args.suite == 'cross-ocm':
+                cleanup = json.loads((output / 'cross-ocm-cleanup.json').read_text())
+                if cleanup.get('passed') is not True:
+                    raise AssertionError('Cross-OCM cleanup or baseline preservation failed.')
     except (Exception, SystemExit) as error:
         failure = str(error) if isinstance(error, AssertionError) else 'BDD execution did not complete.'
         exit_code = 1

@@ -660,4 +660,49 @@ The pinned native Storage API retrieves and decrypts the entire account collecti
 
 ## Test evidence
 
+### Cross-OCM API suite
+
+`python test/bdd/run.py --suite cross-ocm --check` resolves nine scenarios without
+network calls. After installing `test/bdd/requirements.txt`, run the same suite
+without `--check` and with `--output /private/evidence/new-run-directory` against
+two isolated test tenants. Supply these environment variables from your private
+test configuration; do not commit them or print them in CI logs:
+
+- `OCM_BASE_URL`, `OCM_USERNAME`, `OCM_PASSWORD`, `OCM_ISSUER_DID` for the main OCM.
+- `OCM_PEER_BASE_URL`, `OCM_PEER_USERNAME`, `OCM_PEER_PASSWORD`,
+  `OCM_PEER_ISSUER_DID` for the second OCM.
+
+Both origins must use trusted HTTPS, have distinct issuer DIDs, allow each
+other's offer/invitation hosts and support the four reference credential types
+and native renewal. The test operators need credential read/issue/receive/verify/
+delete/revoke and relationship read/write permissions; complete their initial password
+setup before testing. Keep concurrent users and jobs out of these test tenants.
+
+The suite issues and accepts all four credential types, checks exact issuer,
+holder, claims and validity plus native verification, renews a disposable
+Membership credential, issues in the reverse direction, checks invalid DID and
+expired-period rejection, and exercises invitation/detail/label/block/unblock/
+remove on both OCMs. Each Membership fixture references its own Compliance
+fixture. The negative API cases assert the returned validation error; the source
+regression in `test/issuance-options.test.js` separately checks rejection before
+any native call. Verification uses the current Signer/Status/validity path; this
+does not establish equivalence to the separately named stateful Credential Verifier.
+
+Successful receipts identify the records owned by this run. Cleanup removes only
+those records and owned new connections, compares all original credential IDs
+and content hashes and relationship IDs, and logs out both sessions. It continues
+cleanup after an individual failure and fails the run if preservation or cleanup
+fails. It never deletes untracked records discovered after an ambiguous failure;
+inspect the isolated tenants manually if that happens. Issuer status allocations,
+audit records and completed offer history are retained. The suite does not reset
+the complete native databases or produce a clean installation.
+
+Evidence includes `behave.json`, JUnit, source hashes and
+`cross-ocm-cleanup.json`. No scenario retry or skip is allowed. A failed login is
+not retried by dependent scenarios. Normal account rate limits still apply when
+scheduling several runs. CI checks the bindings and failure-path harness without
+live credentials; the live run requires the two explicit configured tenants.
+This adds reproducible F-06/F-07 API evidence; it does not close the full F-01–F-08
+browser matrix, real Clearing, unchanged-image condition or independent acceptance.
+
 The acceptance run on OSC and on IONOS follows [docs/ACCEPTANCE-TEST-CHECKLIST.md](docs/ACCEPTANCE-TEST-CHECKLIST.md). Its results, with the tested commit, the archive checksum, the versions, the BDD summaries and the testers, are recorded in the run record and the results table of that document. Evidence files are stored **outside this repository**. This README makes no claim about test results.
