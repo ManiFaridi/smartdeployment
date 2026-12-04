@@ -875,6 +875,23 @@ header.signed-out {
 }
 
 @media(max-width:640px) {
+  header {
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+
+  header .actions,
+  .header-title {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  header .actions button {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    max-width: 100%;
+  }
+
   .claim-field {
     grid-template-columns: 1fr;
   }

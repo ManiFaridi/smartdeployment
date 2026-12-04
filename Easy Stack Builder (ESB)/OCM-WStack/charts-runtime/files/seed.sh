@@ -31,7 +31,7 @@ fi
 node -e 'const [a,b]=process.versions.node.split(".").map(Number); if (!((a===20&&b>=19)||(a===22&&b>=12)||a>22)) { console.error("Runtime setup requires Node 20.19+ or 22.12+."); process.exit(1); }'
 RUNTIME=$(node -p 'process.versions.node+"/"+process.platform+"/"+process.arch')
 HASH=$({
-    for file in flows.json index.html index.js realtime.mjs index.css facis-logo.svg settings.js seed.sh; do
+    for file in flows.json index.html index.js realtime.mjs form-validation.mjs index.css facis-logo.svg settings.js seed.sh; do
         sha256sum "$SEED/$file" | cut -d ' ' -f 1
     done
     printf '%s\n' "$RUNTIME" "${OCM_BASE_IMAGE:-}"
@@ -45,7 +45,7 @@ if [ ! -f "$RELEASE/.ready" ]; then
     mkdir -p "$STAGE/lib" "$STAGE/uibuilder/orce/src" "$STAGE/uibuilder/.config"
     cp "$SEED/flows.json" "$STAGE/flows.json"
     cp "$SEED/settings.js" "$STAGE/settings.js"
-    for file in index.html index.js realtime.mjs index.css facis-logo.svg; do
+    for file in index.html index.js realtime.mjs form-validation.mjs index.css facis-logo.svg; do
         cp "$SEED/$file" "$STAGE/uibuilder/orce/src/$file"
     done
     # Dependency metadata is generated in the target volume, not maintained as a second application.
@@ -76,6 +76,7 @@ JS
         node --check settings.js
         node --check uibuilder/orce/src/index.js
         node --check uibuilder/orce/src/realtime.mjs
+        node --check uibuilder/orce/src/form-validation.mjs
         test -s node_modules/vue/dist/vue.runtime.esm-browser.prod.js
     )
     touch "$STAGE/.ready"

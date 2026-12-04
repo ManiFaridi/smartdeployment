@@ -7,6 +7,7 @@ import {
   onUnmounted
 } from '/orce/vendor/vue.js';
 import {createRealtimeConnection, createRefreshQueue} from './realtime.mjs';
+import {invalidField, validateValidity} from './form-validation.mjs';
 
 const locales = {
   "en": {
@@ -1444,14 +1445,13 @@ const IssueCredentialView = {
           button('review', () => act(async () => {
             let claims;
             try { claims = Object.keys(type?.fields || {}).length ? s.claims : JSON.parse(s.advancedClaims); }
-            catch { throw Error('INVALID_CLAIMS'); }
+            catch { throw invalidField('INVALID_CLAIMS', 'a-claims'); }
             if (!/^did:[a-z0-9]+:(?:[A-Za-z0-9._:-]|%[0-9a-fA-F]{2})+$/.test(s.targetDid) ||
-                s.targetDid.length > 2048 || s.targetDid.endsWith(':')) throw Error('INVALID_TARGET_DID');
+                s.targetDid.length > 2048 || s.targetDid.endsWith(':')) throw invalidField('INVALID_TARGET_DID', 'f-targetDid');
             const from = Date.parse(s.validFrom), until = Date.parse(s.validUntil);
-            if (!Number.isFinite(from) || !Number.isFinite(until) || until <= from || until <= Date.now())
-              throw Error('INVALID_VALIDITY_PERIOD');
-            if (!claims || typeof claims !== 'object' || Array.isArray(claims)) throw Error('INVALID_CLAIMS');
-            if (claims.id !== undefined && claims.id !== s.targetDid) throw Error('TARGET_DID_MISMATCH');
+            validateValidity(from, until, 'f-validFrom', 'f-validUntil');
+            if (!claims || typeof claims !== 'object' || Array.isArray(claims)) throw invalidField('INVALID_CLAIMS', 'a-claims');
+            if (claims.id !== undefined && claims.id !== s.targetDid) throw invalidField('TARGET_DID_MISMATCH', 'f-targetDid');
             await mutate(ocmPath('/issuance'), 'POST', {
               credentialConfigurationId: s.type,
               claims, targetDid: s.targetDid,
@@ -1843,6 +1843,7 @@ const App = {
       } catch (e) {
         if (e.name !== 'AbortError') s.error = {
           code: e.message,
+          fields: e.fields,
           requestId: e.requestId,
           operationId: e.operationId,
           upstream: e.upstream,
@@ -1853,6 +1854,9 @@ const App = {
       } finally {
         s.busy = false;
         await nextTick();
+        const invalid = s.error?.fields?.map(id => document.getElementById(id))
+          .find(el => el && el.getClientRects().length && !el.closest('[inert]'));
+        if (invalid) invalid.focus();
         // Disabling the triggering button moves focus to the document body in
         // Chromium. Keep keyboard users inside the still-open dialog afterward.
         if (s.detail && dialogFocus && document.activeElement === document.body) {
@@ -1999,9 +2003,11 @@ const App = {
         id: ident,
         type,
         value,
+        'aria-invalid': s.error?.fields?.includes(ident) ? 'true' : undefined,
+        'aria-describedby': s.error?.fields?.includes(ident) ? 'action-error' : undefined,
         autocomplete: {username: 'username', password: 'current-password',
           currentPassword: 'current-password', newPassword: 'new-password'}[label],
-        onInput: e => update(e.target.value)
+        onInput: e => { if (s.error?.fields?.includes(ident)) s.error = null; update(e.target.value); }
       })]);
     }
 
@@ -2011,7 +2017,9 @@ const App = {
       }, t(label)), h('textarea', {
         id: 'a-' + label,
         value,
-        onInput: e => update(e.target.value)
+        'aria-invalid': s.error?.fields?.includes('a-' + label) ? 'true' : undefined,
+        'aria-describedby': s.error?.fields?.includes('a-' + label) ? 'action-error' : undefined,
+        onInput: e => { if (s.error?.fields?.includes('a-' + label)) s.error = null; update(e.target.value); }
       })]);
     }
     const pre = x => h('pre', {tabindex: 0}, JSON.stringify(x, null, 2));
@@ -2058,6 +2066,22 @@ const App = {
       });
     }
 
+    function errorBanner() {
+      return s.error ? h('div', {
+            id: 'action-error',
+            class: 'banner error',
+            role: 'alert'
+          }, [h('strong', s.error.code === 'PERMISSION_DENIED' ? t('forbidden') : s.error.code ===
+              'LAST_ROLE_MANAGER' ? t('lastManager') : t('error')), h('p', t(s.error.code)), s
+            .error.httpStatus ? h('p', 'HTTP ' + s.error.httpStatus) : null, s.error.upstream ? h(
+              'p', s.error.upstream + ' · HTTP ' + (s.error.upstreamStatus || '—') + (s.error
+                .reason ? ' · ' + t(s.error.reason) : '')) : null, s.error.requestId ? h('small',
+              t('requestId') + ': ' + s.error.requestId) : null,
+            s.error.operationId ? h('p', [h('small',
+              t('operationId') + ': ' + s.error.operationId)]) : null
+          ]) : null;
+    }
+
     function dialog() {
       const d = s.detail;
       if (!d) return null;
@@ -2089,6 +2113,7 @@ const App = {
         }, [h('h2', {
           id: 'detail-title'
         }, d.types.join(', ') || d.id), button('close', close)]),
+        errorBanner(),
         h('p', {role: 'status'}, [t('status') + ': ', pill(d.status?.state),
           d.status?.reason ? ' (' + t(d.status.reason) + ')' : null]),
         h('div', {
@@ -2125,9 +2150,8 @@ const App = {
           input('refreshValidUntil', s.refreshValidUntil, v => s.refreshValidUntil = v, 'datetime-local'),
           button('renewCredential', () => act(async () => {
             const from = Date.parse(s.refreshValidFrom), until = Date.parse(s.refreshValidUntil);
-            if (!Number.isFinite(from) || !Number.isFinite(until) || until <= from || until <= Date.now())
-              throw Error('INVALID_VALIDITY_PERIOD');
-            if (until <= Date.parse(d.expiresAt)) throw Error('REFRESH_VALIDITY_NOT_EXTENDED');
+            validateValidity(from, until, 'f-refreshValidFrom', 'f-refreshValidUntil');
+            if (until <= Date.parse(d.expiresAt)) throw invalidField('REFRESH_VALIDITY_NOT_EXTENDED', 'f-refreshValidUntil');
             if (!confirm(t('confirm'))) return;
             const result = await api('/credentials/' + encodeURIComponent(d.id) + '/refresh', 'POST', {
               targetDid: d.subject.id, validFrom: new Date(from).toISOString(), validUntil: new Date(until).toISOString()
@@ -2382,10 +2406,9 @@ const App = {
           h('p', {class: 'muted'}, t('validityHelp')),
           button('renewCredential', () => act(async () => {
             if (!/^did:[a-z0-9]+:(?:[A-Za-z0-9._:-]|%[0-9a-fA-F]{2})+$/.test(s.targetDid) ||
-                s.targetDid.length > 2048 || s.targetDid.endsWith(':')) throw Error('INVALID_TARGET_DID');
+                s.targetDid.length > 2048 || s.targetDid.endsWith(':')) throw invalidField('INVALID_TARGET_DID', 'f-targetDid');
             const from = Date.parse(s.refreshValidFrom), until = Date.parse(s.refreshValidUntil);
-            if (!Number.isFinite(from) || !Number.isFinite(until) || until <= from || until <= Date.now())
-              throw Error('INVALID_VALIDITY_PERIOD');
+            validateValidity(from, until, 'f-refreshValidFrom', 'f-refreshValidUntil');
             if (!confirm(t('confirm'))) return;
             const result = await api(credentialPath() + '/refresh', 'POST', {
               targetDid: s.targetDid, validFrom: new Date(from).toISOString(), validUntil: new Date(until).toISOString()
@@ -2863,18 +2886,7 @@ const App = {
             'p', {
               class: 'banner',
               role: 'status'
-            }, t('degraded')) : null, s.error ? h('div', {
-            class: 'banner error',
-            role: 'alert'
-          }, [h('strong', s.error.code === 'PERMISSION_DENIED' ? t('forbidden') : s.error.code ===
-              'LAST_ROLE_MANAGER' ? t('lastManager') : t('error')), h('p', t(s.error.code)), s
-            .error.httpStatus ? h('p', 'HTTP ' + s.error.httpStatus) : null, s.error.upstream ? h(
-              'p', s.error.upstream + ' · HTTP ' + (s.error.upstreamStatus || '—') + (s.error
-                .reason ? ' · ' + t(s.error.reason) : '')) : null, s.error.requestId ? h('small',
-              t('requestId') + ': ' + s.error.requestId) : null,
-            s.error.operationId ? h('p', [h('small',
-              t('operationId') + ': ' + s.error.operationId)]) : null
-          ]) : null, s.notice ? h('p', {
+            }, t('degraded')) : null, !s.detail ? errorBanner() : null, s.notice ? h('p', {
             class: 'banner',
             role: 'status'
           }, s.notice) : null, s.busy ? h('p', {

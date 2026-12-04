@@ -38,6 +38,7 @@ jobs:
         run: |
           node --test "$MODULE/test/deployment-log.test.js"
           node --test "$MODULE/test/realtime.test.mjs"
+          node --test "$MODULE/test/form-validation.test.mjs"
           node --test "$MODULE/test/credential-counts.test.js"
           node --test "$MODULE/test/verification-lifecycle.test.js"
           node --test "$MODULE/test/runtime-audit.test.js"

@@ -2,6 +2,11 @@
 
 # OCM W-Stack: acceptance test checklist
 
+The current assisted candidate and remaining full-install prerequisites are described
+in [FINAL-REVIEW-HANDOVER.md](FINAL-REVIEW-HANDOVER.md). Historical assisted-run counts
+below must not be substituted for the exact-version evidence packet or the blank
+independent OSC/IONOS acceptance records.
+
 This checklist is executed once per instance, on OSC and on IONOS, against the release that is handed over. The results and the evidence files form the test evidence of the handover.
 
 ## How to record the evidence
