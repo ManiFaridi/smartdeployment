@@ -252,7 +252,10 @@ def native_values($lock; $overrides; $routing):
     map(.key as $i | .value as $v |
         "{{ \(if $i == 0 then "if" else "else if" end) eq .path.path \($v.key|tojson) }}\n  source:\n    helm:\n      valuesObject: null\n      values: {{ \($v.value|helm_value) }}") |
     (join("\n") + "\n{{ end }}\n") as $conditional |
-    {tag:$lock.argoRevision,esbTemplatePatch:($routing+$conditional)} +
+    # The injector reorders the chart-owned Storage URL in env. Kubernetes SSA
+    # compares this named list correctly without ignoring the configured endpoint.
+    ("{{ if eq .path.path \"OCM W-Stack/Credential Verification Service Chart\" }}\nmetadata:\n  annotations:\n    argocd.argoproj.io/compare-options: ServerSideDiff=true\n{{ end }}\n") as $verifierDiff |
+    {tag:$lock.argoRevision,esbTemplatePatch:($verifierDiff+$routing+$conditional)} +
     (if $c.ocmExcludes != null then {excludes:$c.ocmExcludes} else {} end);
 
 # Explicit review builds survive deploy/repair and the same values are used by

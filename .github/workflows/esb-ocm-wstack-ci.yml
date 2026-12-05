@@ -58,6 +58,7 @@ jobs:
           node --test "$MODULE/test/events-broadcast.test.js"
           node --test "$MODULE/test/storage-read-sharing.test.js"
           node --test "$MODULE/test/status-read-sharing.test.js"
+          node --test "$MODULE/test/verifier-diff.test.js"
           bash "$MODULE/test/deployment-log.sh"
           bash "$MODULE/test/helm-recovery.sh"
           bash "$MODULE/test/gateway-crds.sh"

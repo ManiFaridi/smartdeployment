@@ -29,4 +29,9 @@ jq -n -e -L "$tmp" --slurpfile c "$tmp/config.json" 'include "filters";
   {items:[{metadata:{name:"dummycontentsigner",resourceVersion:"fixture"},spec:{template:{spec:{imagePullSecrets:[{}]}}}},
           {metadata:{name:"unrelated"},spec:{template:{spec:{imagePullSecrets:[{}]}}}}]} |
   native_empty_pull_patches($c[0]) | length==1 and .[0].name=="dummycontentsigner" and .[0].patch[2].value[0].name=="review-pull"' >/dev/null
-printf 'PASS: explicit native images are pinned, merged, and default configuration is unchanged\n'
+jq -n -e -L "$tmp" --slurpfile c "$tmp/config.json" \
+  --slurpfile overrides "$root/deployment/templates/native-overrides.json" \
+  --rawfile routing "$root/deployment/templates/routing-patch.yaml" 'include "filters";
+  $c[0] | native_values({argoRevision:"fixture"};$overrides[0];$routing) |
+  .esbTemplatePatch | startswith("{{ if eq .path.path \"OCM W-Stack/Credential Verification Service Chart\" }}\nmetadata:\n  annotations:\n    argocd.argoproj.io/compare-options: ServerSideDiff=true\n{{ end }}\n" + $routing)' >/dev/null
+printf 'PASS: explicit native images are pinned, defaults preserved, and server-side diff is scoped to Verifier\n'
