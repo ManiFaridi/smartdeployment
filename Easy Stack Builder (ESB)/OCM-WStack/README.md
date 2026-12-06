@@ -110,7 +110,7 @@ flowchart LR
 | `infrastructure` | ApplicationSets `storage`, `network`, `core`: Envoy Gateway (`envoy-gateway`, EnvoyProxy `envoy`), NATS, Cassandra, Redis, universal resolver, optional ExternalDNS, optional dashboard routes (`esb-dashboard-routes`) |
 | `ocm-wstack` | ApplicationSet `ocm-wstack` (native services), tenant release (default `demotenant`), application ORCE `ocm-orce`, MongoDB `ocm-ui-mongodb`, reconciler `esb-ocm-guard` |
 
-**Native OCM services** (charts pinned in `upstream-lock.json`): Credential Issuance, Credential Retrieval, Credential Verification Service, Crypto Service (assumed to back the Signer; not stated in this repository), Didcomm connector, Dummy Content Signer, Offering Dummy, Policy (TSA policy image `tsa/policy:1.1.2`), Pre-Authorization Bridge, SD-JWT Service, Status List Service, Storage Service, Well-Known Service. The native services remain the system of record for credentials and connections.
+**Native OCM services** (charts pinned in `upstream-lock.json`): Credential Issuance, Credential Retrieval, Credential Verification Service, Crypto Service (used as the runtime Signer at `/v1/credential/verify`; see `flows.json` function `adapters`), Didcomm connector, Dummy Content Signer, Offering Dummy, Policy (TSA policy image `tsa/policy:1.1.2`), Pre-Authorization Bridge, SD-JWT Service, Status List Service, Storage Service, Well-Known Service. The native services remain the system of record for credentials and connections. Deploying Credential Verification Service does not mean the UI's single-credential verification action invokes its OID4VP presentation workflow; see [acceptance boundaries](docs/ACCEPTANCE-BOUNDARIES.md).
 
 **Data stores**
 
@@ -290,7 +290,7 @@ T-Systems Open Sovereign Cloud has **no provider-specific logic** in this module
 | `tenantId` | string | `demo-tenant` | in the editor | Tenant name | `^[a-z][a-z0-9_-]{0,39}$`. Native tenant ID and default subdomain. |
 | `tenantRelease` | string | `demotenant` | no | CLI only | DNS label, max 35 characters. Tenant Helm release, TLS Secret `esb-<release>-tls`, ListenerSet name, teardown confirmation. |
 | `tenantSubdomain` | string | `tenantId` (lowercase, `_`→`-`) | no | CLI only | Single DNS label. Tenant host = `<tenantSubdomain>.<domain>`. |
-| `provider` | enum | `auto` | no | Cluster provider | `auto`, `generic`, `hetzner`, `ionos`, `aws`, `azure`, `gcp`, `openstack`, `digitalocean`, `oci`, `scaleway`, `alibaba`. |
+| `provider` | enum | `auto` | no | Cluster provider | `auto`, `generic`, `hetzner`, `ionos`, `aws`, `azure`, `gcp`, `openstack`, `oci`, `scaleway`, `alibaba`. |
 | `storageClass` | string | `""` (cluster default) | no | StorageClass | Must name an existing StorageClass. If empty, exactly one default StorageClass must exist. |
 | `externalDns` | boolean | `false` | no | Manage DNS records | Enables ExternalDNS. |
 | `dnsProvider` | enum | `auto` | no | DNS provider | `auto`, `hetzner`, `ionos`, `custom`. `auto` works only on a Hetzner or IONOS cluster. |
@@ -315,7 +315,9 @@ Fixed values: `gatewayRouting: "internal"`, `runtimeEnabled: true`, `tlsMode: "u
 
 Credentials are separate from the configuration: `kubeconfig`, `tlsCertificate`, `tlsPrivateKey`, `dnsToken`, `dnsSecretData`, `editorPassword`, `uiAdminPassword`, `mongoUri` (`mongodb://` or `mongodb+srv://`). CLI options: `--kubeconfig`, `--tls-cert-file`, `--tls-key-file`, `--dns-token-file`, `--dns-secret-file`, `--runtime-credentials-file` (JSON with `editorPassword`, `uiAdminPassword`, optional `mongoUri`), `--credentials`, `--confirm`.
 
-**Known limitation**: `credentialRefreshUrl` **cannot be set** through `normalize_config`. The runtime reads `credentialRefreshUrl` from its generated config, or the environment variable `OCM_CREDENTIAL_REFRESH_URL`. The deployer sets neither, and the chart does not expose the variable. Editor changes on the flow tab are lost on the next pod start, because the init container reinstalls the packaged `flows.json`. `POST /credentials/:id/refresh` therefore returns `503 REFRESH_ENDPOINT_NOT_CONFIGURED` in a standard installation. The Clearing Center endpoint (`clearingCenter.url`) cannot be set either.
+**Credential renewal**: with no external override, `POST /credentials/:id/refresh` uses the native replacement-offer path in `flows.json` function `modules/Issue`. Supply `targetDid`, `validFrom` and `validUntil`; the original credential remains stored and the replacement must be accepted before renewal is complete. An optional CLI `credentialRefreshUrl` is validated and forwarded by `normalize_config`; the runtime also reads `OCM_CREDENTIAL_REFRESH_URL`. That override uses the operator-defined external contract and reports submission, not confirmed renewal. See route 43 in [API-INVENTORY.md](docs/API-INVENTORY.md).
+
+**Clearing endpoint**: optional CLI `clearingCenterUrl` is validated and forwarded to `runtimeConfig.clearingCenter.url`; standalone Helm values can set that runtime key directly. The endpoint must implement the documented Loire protocol. These advanced overrides have no node-editor fields. Editor flow changes are replaced by the packaged flows at the next pod start; use the supported configuration path instead.
 
 ## Secrets and credentials
 
@@ -359,9 +361,11 @@ Credentials are separate from the configuration: `kubeconfig`, `tlsCertificate`,
 
 ## Installing the deployer node
 
+For a complete source-to-demo walkthrough, use [Operator installation and demo](docs/OPERATOR-DEMO.md). For UI-only installation into an empty namespace with existing native infrastructure, use [Standalone UI installation](docs/UI-BUNDLE.md). [Acceptance boundaries](docs/ACCEPTANCE-BOUNDARIES.md) explains what each procedure and test result establishes.
+
 **Requirements**: an ORCE/Node-RED deployer instance with Node-RED ≥ 3.0.0 and Node.js ≥ 18.17.0 (`package.json` engines), running in a Linux container that provides the tools from [Tools and versions](#tools-and-versions). The code does not pin a particular ORCE release for the deployer. Record the tested ORCE version in [Test evidence](#test-evidence). The ORCE that gets deployed is a separate image (`runtimeImage`, default `ecofacis/xfsc-orce:2.0.15`).
 
-1. Download `orce-esb-ocmwstack-12.6.4.tgz` from the release tag. Check it with `sha256sum orce-esb-ocmwstack-12.6.4.tgz` against **the SHA-256 published with that release tag**. The version shown in the editor does not identify the installed bytes.
+1. Use the reviewed `orce-esb-ocmwstack-12.6.4.tgz` and its source commit plus SHA-256. If a release tag and archive have been published, verify against that release's checksum; their availability is not asserted here. Otherwise build the archive from an explicitly agreed commit using [the operator guide](docs/OPERATOR-DEMO.md). The version shown in the editor does not identify the installed bytes.
 2. Install it into the deployer ORCE user directory (the directory that holds `flows.json`, often `/data` or `~/.node-red`):
 
    ```bash
@@ -432,7 +436,7 @@ python test/bdd/run.py --suite core --output /secure/evidence/ionos-core-<date>
 | `core` | 15 | – | UI delivery, live/ready, anonymous denial, session cookie and 24 h expiry, permissions, browsing, clearing configuration, CSRF and scope denial, logout |
 | `credential` | 3 | `OCM_CREDENTIAL_ID` | existing known-valid JSON-LD or SD-JWT credential: detail, native verification, provenance |
 | `clearing` | 1 | `OCM_CLEARING_INPUTS_FILE` (optional `OCM_CLEARING_TIMEOUT`, default 360 s) | file: `{"provider":"gaia-x","credentials":{"gaiax-legal-person":"<id>","gaiax-vat-id":"<id>","gaiax-terms-and-conditions":"<id>"}}`; **creates a credential** |
-| `refresh` | 1 | `OCM_CREDENTIAL_ID`, `OCM_REFRESH_BODY_FILE` | needs a configured refresh endpoint (see limitation in [Configuration reference](#configuration-reference)); may cause reissuance |
+| `refresh` | 1 | `OCM_CREDENTIAL_ID`, `OCM_REFRESH_BODY_FILE` | uses native replacement-offer renewal by default, or an explicitly configured external override; may cause reissuance |
 
 - The test operator must have changed its initial password. It needs `credentials.read`, `credentials.verify`, `credentials.receive`, `credentials.issue`, `relationships.read` and `clearing.request`.
 - TLS validation is always on. For a private CA, set `SSL_CERT_FILE`.
@@ -580,6 +584,10 @@ Version strings that do not follow 12.6.4: the `charts-gateway` and `charts-dash
 
 ## Security notes
 
+CR01 rows **N-03 and N-04 are Partial**: existing controls are implemented, while
+complete acceptance evidence remains pending. See [controls and ownership](docs/SECURITY-CONTROLS-AND-OWNERSHIP.md)
+for the module/ORCE/platform split, source evidence and outstanding checks.
+
 - **Do not expose `/orce/editor/` publicly.** The runtime HTTPRoute matches the prefix `/orce` (`charts-runtime/templates/runtime.yaml`). The Node-RED editor is therefore reachable on the internet and protected only by the editor password. **Recommendation**: restrict it, for example with a gateway rule or IP allow-list for `/orce/editor`, or a separate route. Until then, use strong unique editor credentials and, where possible, open it only through `kubectl -n ocm-wstack port-forward svc/ocm-orce 1880:80` (`http://127.0.0.1:1880/orce/editor/`).
 - **HSTS and CSP.** For API responses (`/orce/ui-api/v1`), the runtime sets `Content-Security-Policy` (`default-src 'self'`, `frame-ancestors 'none'`, …), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` and `Permissions-Policy` (`charts-runtime/templates/config.yaml`). The UI page `/orce/` and its static files carry only `X-Content-Type-Options`. It sets **no `Strict-Transport-Security`**. **Recommendation**: add HSTS (for example `max-age=31536000; includeSubDomains` after checking every subdomain) at Envoy or in the middleware. Also add these headers to the UI page and review CSP for the editor; neither receives them.
 - Keep **Public dashboards** off unless they are needed. When on, Argo CD runs with `server.insecure=true` behind the TLS-terminating gateway, and the dashboards are internet-facing with admin accounts.
@@ -623,13 +631,14 @@ For a UI-only deployment into an empty namespace with existing native services,
 use [Standalone UI installation](docs/UI-BUNDLE.md). This adds automatic rollback,
 idempotent repeat installation and explicit purge of a disposable UI namespace.
 
-CLI deployment configuration accepts `nativeImageOverrides` for `signer`,
+The node editor and CLI deployment configuration accept `nativeImageOverrides` for `signer`,
 `sdjwt`, `status`, `contentsigner`, `storage`, `didcomm`, and `retrieval`. Each entry supplies `repository`, `name`, and a `tag`
 including `@sha256:<64 lowercase hex characters>`, with an optional existing
 `pullSecrets` Secret name. These opt-in values are merged into native Helm
 overrides for preflight, deployment and repair, so Argo reconciliation preserves
 the selected builds. No review registry or image is enabled by default. Create
 registry credentials in the `ocm-wstack` namespace outside the configuration;
+for a fresh cluster use the timed seed procedure in [the operator guide](docs/OPERATOR-DEMO.md), not a pre-created application namespace;
 never put a registry password in this object. The pinned SD-JWT chart needs the
 generated, image-scoped pull-secret compatibility policy. Selecting a native
 review build is a deviation from F-09's unchanged-image condition; obtain an

@@ -2,7 +2,26 @@
 
 # OCM-WStack: Architecture Decision Records
 
-> Historical baseline record. For the unreleased 4 December functional candidate, [REVIEW-DECISIONS.md](REVIEW-DECISIONS.md) supersedes conflicting implementation descriptions below, including image packaging, tests, native overrides and event handling. Historical agreement statuses are not new acceptance of those changes.
+> ADR-001 through ADR-011 below retain the historical baseline. The functional changes are now merged in `15b4ae32120eb8766d8d7a0061f0d4ed2ad6d79f` (PR #9). Use the current implementation map below and [REVIEW-DECISIONS.md](REVIEW-DECISIONS.md) where the historical descriptions conflict. A merge is not a release or principal acceptance; historical agreement statuses do not approve later deviations.
+
+## Current implementation map after PR #9
+
+| Historical statement | Current implementation and source |
+| --- | --- |
+| ADR-001: no local function tests | `test/*.test.js` and `test/*.test.mjs` exercise extracted flow libraries and UI helpers. The source CI workflow runs them separately from live BDD. |
+| ADR-002/003: no image build or dependency lock | `image/Dockerfile`, `image/package.json` and `image/package-lock.json` provide an optional prebuilt dependency image. `seed.sh` uses `/opt/ocm-dependencies` when present. The stock base-image/init-install path remains available; this is not a claim that every deployment uses a published prebuilt image. |
+| ADR-003: all packaging mitigations are unimplemented | Image/lockfile work above is implemented. Registry publication, immutable release selection and any remaining mitigations require their own evidence. The UI source still uses native ES modules and Vue render functions without a frontend bundler. |
+| ADR-007: refresh needs an external endpoint | `modules/Issue` defaults to native replacement-offer renewal with holder and validity validation. `credentialRefreshUrl` is an explicit validated CLI override; acceptance of the replacement is still required. See API inventory route 43. |
+| ADR-007: original unchanged native baseline | `upstream-lock.json` and `deployment/services.sh` support reviewed native-image overrides. Their functional fixes do not remove the need to accept the changed baseline. |
+| ADR-009: Clearing endpoint is hard-coded | Optional CLI `clearingCenterUrl` is validated and forwarded to `runtimeConfig.clearingCenter.url`; standalone Helm values can set that runtime key. The configured service must implement the documented Loire exchange. There is no node-editor field for this override. |
+| ADR-010: dedicated cluster for every installation | Full-stack bootstrap still requires a dedicated cluster. `deployment/ui-bundle.py` independently installs the UI and MongoDB into an empty namespace against already provisioned native infrastructure. See [UI-BUNDLE.md](UI-BUNDLE.md). |
+
+The current [API inventory](API-INVENTORY.md) specifies 57 application HTTP
+routes, Socket contracts and native consumers. [Acceptance boundaries](ACCEPTANCE-BOUNDARIES.md)
+separates delivered implementation from remaining decisions and tests.
+[Operator installation and demo](OPERATOR-DEMO.md) provides the independent
+execution path. Historical file sizes and line counts below identify the old
+snapshot only and must not be used to identify current deployed bytes.
 
 Module: FACIS Easy Stack Builder (ESB), `OCM-WStack`. Context: ESB ICAM Change Request CR01.
 

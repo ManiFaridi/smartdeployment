@@ -378,7 +378,7 @@ The runtime NetworkPolicy allows TCP 443 to `0.0.0.0/0` except `10.0.0.0/8`, `17
 
 **Gaia-X compliance dispatcher (lab)**
 
-Base URL comes from `runtimeConfig.clearingCenter.url` (Helm values); the lab default is `https://compliance-dispatcher.lab.gaia-x.eu/v3`. The constructor validates the HTTPS base and derives its dispatcher identity. An alternate endpoint must implement the documented Loire protocol. A live acceptance run still requires an agreed operational endpoint and signed input credentials; a configured URL alone is not F-05 evidence.
+Base URL comes from `runtimeConfig.clearingCenter.url` (Helm values); optional CLI `clearingCenterUrl` is validated and forwarded to that key by `deployment/assets.sh`. There is no node-editor field for this override. The lab default is `https://compliance-dispatcher.lab.gaia-x.eu/v3`. The constructor validates the HTTPS base and derives its dispatcher identity. An alternate endpoint must implement the documented Loire protocol. A live acceptance run still requires an agreed operational endpoint and signed input credentials; a configured URL alone is not F-05 evidence.
 
 | # | Method and path (relative to the base) | Purpose |
 | --: | --- | --- |
@@ -405,7 +405,7 @@ Transport rules (`flows.json › clearing-transport`):
 | Issuer DID document of the received ComplianceCredential: for `did:web:<host>` → `https://<host>/.well-known/did.json`; for `did:web:<host>:<path…>` → `https://<host>/<path…>/did.json`. `did:jwk` is resolved locally. | application ORCE (`clearing-jwt › issuerKey`) | each clearing exchange (verifying step) | Issuer key for signature verification. The host is whatever the credential declares; the dispatcher's own DID is expected *(not enforced)*. Same transport rules as above. |
 | `credential_offer_uri` from an imported offer | application ORCE (`adapters › importOffer`) | `POST /offers/import` | Download the offer object (HTTPS, 5 s, at most 16 KiB). The host must be in `offerIssuerHosts`, default `{tenantHost}` only, which `hostAliases` resolve to the in-cluster gateway. |
 | `OCM_CREDENTIAL_REFRESH_URL` (tab or ORCE environment) or `credentialRefreshUrl` (runtime configuration) | application ORCE (`adapters › refresh`) | `POST /credentials/:id/refresh` | Operator-defined. **Unset by default.** CLI `credentialRefreshUrl` is validated and forwarded by the deployer. The explicit external URL is an override; with it unset, `modules/Issue` uses the native replacement-offer contract described in route 43. |
-| npm registry (npm default `https://registry.npmjs.org/`; no registry is configured in `seed.sh`, and whether the base image overrides it is *not verified*) | init container `seed-orce-runtime` | first start and after any seed change | `npm install` of the runtime dependencies (ADR-003) |
+| npm registry (npm default `https://registry.npmjs.org/`; no registry is configured in `seed.sh`, and whether the base image overrides it is *not verified*) | init container `seed-orce-runtime` | first start and after a seed change on the legacy image path | `npm install` of runtime dependencies. A selected prebuilt image with `/opt/ocm-dependencies` uses its already installed packages instead; see the current map in ADR.md. |
 
 ### 3.2 Called by the deployer (host running the deployer ORCE or `deploy.sh`)
 

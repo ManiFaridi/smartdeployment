@@ -26,7 +26,11 @@
     "charts-runtime",
     "charts-gateway",
     "charts-dashboards",
-    "image"
+    "image",
+    "operator/*.py",
+    "operator/*.sh",
+    "operator/*.js",
+    "operator/*.json"
   ],
   "scripts": {
     "check": "bash deploy.sh check",
