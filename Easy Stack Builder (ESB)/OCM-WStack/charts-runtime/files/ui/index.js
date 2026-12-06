@@ -9,8 +9,19 @@ import {
 import {createRealtimeConnection, createRefreshQueue} from './realtime.mjs';
 import {invalidField, validateValidity} from './form-validation.mjs';
 
+function holderLabel(credential, t) {
+  const holder = credential.holder;
+  if (holder?.kind === 'key-binding' && !holder.id) {
+    const details = ['kty', 'crv', 'kid'].map(k => holder.key?.[k])
+      .filter(x => typeof x === 'string' && x.length > 0).join(', ');
+    return t('holderKeyBinding') + (details ? ' (' + details + ')' : '');
+  }
+  return holder?.id || holder?.label || credential.subject?.id || t('notDeclared');
+}
+
 const locales = {
   "en": {
+    "holderKeyBinding": "Holder key binding",
     "credentialRemovedElsewhere": "This credential was removed from the wallet in another session.",
     "renewCredential": "Renew credential",
     "renewHelp": "Request a new signed validity period from this issuer. The replacement offer must be accepted before renewal is complete.",
@@ -369,6 +380,7 @@ const locales = {
     "noAccessHelp": "Your account has no available action. Ask your administrator to assign the permissions needed for your work."
   },
   "de": {
+    "holderKeyBinding": "Schlüsselbindung des Inhabers",
     "credentialRemovedElsewhere": "Dieser Nachweis wurde in einer anderen Sitzung aus der Wallet entfernt.",
     "renewCredential": "Nachweis erneuern",
     "renewHelp": "Fordern Sie einen neu signierten Gültigkeitszeitraum bei diesem Aussteller an. Das neue Angebot muss angenommen werden, um die Erneuerung abzuschließen.",
@@ -727,6 +739,7 @@ const locales = {
     "noAccessHelp": "Für Ihr Konto ist keine Aktion verfügbar. Bitten Sie Ihre Administration um die erforderlichen Berechtigungen."
   },
   "fr": {
+    "holderKeyBinding": "Liaison de clé du titulaire",
     "credentialRemovedElsewhere": "Ce justificatif a été retiré du portefeuille dans une autre session.",
     "renewCredential": "Renouveler l’attestation",
     "renewHelp": "Demandez une nouvelle période signée à cet émetteur. La nouvelle offre doit être acceptée pour terminer le renouvellement.",
@@ -2134,8 +2147,7 @@ const App = {
           class: 'grid'
         }, ['issuer', 'holder', 'verifier'].map((k, i) => h('div', {
           class: 'card'
-        }, [h('h3', t(k)), h('p', i === 0 ? d.issuer.id : i === 1 ? (d.holder?.label || d
-          .subject.id || t('notDeclared')) : (s.verification?.service || s.graph
+        }, [h('h3', t(k)), h('p', i === 0 ? d.issuer.id : i === 1 ? holderLabel(d, t) : (s.verification?.service || s.graph
           ?.verifications?.[0]?.service || t('noVerification')))]))), h('p', {
           class: 'muted'
         }, t('declarations')), !s.verification && !s.graph?.verifications?.length ? h('p', t('noVerification')) : null,

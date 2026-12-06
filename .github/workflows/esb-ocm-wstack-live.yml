@@ -1,0 +1,60 @@
+# SPDX-License-Identifier: Apache-2.0
+name: ESB OCM live BDD
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "Easy Stack Builder (ESB)/OCM-WStack/**"
+      - ".github/workflows/esb-ocm-wstack-live.yml"
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: Acceptance suites against the configured disposable review environment
+        type: choice
+        options: [all, functional, cross-ocm, clearing]
+        default: all
+
+permissions:
+  contents: read
+
+concurrency:
+  group: esb-ocm-live-acceptance
+  cancel-in-progress: false
+
+jobs:
+  live-bdd:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: cr01-acceptance
+    env:
+      MODULE: "Easy Stack Builder (ESB)/OCM-WStack"
+      OCM_BASE_URL: ${{ vars.OCM_BASE_URL }}
+      OCM_USERNAME: ${{ secrets.OCM_USERNAME }}
+      OCM_PASSWORD: ${{ secrets.OCM_PASSWORD }}
+      OCM_CREDENTIAL_ID: ${{ vars.OCM_CREDENTIAL_ID }}
+      OCM_ISSUER_DID: ${{ vars.OCM_ISSUER_DID }}
+      OCM_PEER_BASE_URL: ${{ vars.OCM_PEER_BASE_URL }}
+      OCM_PEER_USERNAME: ${{ secrets.OCM_PEER_USERNAME }}
+      OCM_PEER_PASSWORD: ${{ secrets.OCM_PEER_PASSWORD }}
+      OCM_PEER_ISSUER_DID: ${{ vars.OCM_PEER_ISSUER_DID }}
+      OCM_DEPLOYED_REVISION: ${{ vars.OCM_DEPLOYED_REVISION }}
+      OCM_REFRESH_BODY_JSON: ${{ secrets.OCM_REFRESH_BODY_JSON }}
+      OCM_CLEARING_INPUTS_JSON: ${{ secrets.OCM_CLEARING_INPUTS_JSON }}
+      SELECTED_SUITE: ${{ inputs.suite || 'all' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned BDD runner
+        run: python -m pip install -r "$MODULE/test/bdd/requirements.txt"
+      - name: Execute live scenarios and retain every first result
+        run: python "$MODULE/test/bdd/ci.py" --output "$RUNNER_TEMP/ocm-bdd-evidence"
+      - name: Retain live acceptance results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ocm-live-bdd-${{ github.sha }}
+          path: ${{ runner.temp }}/ocm-bdd-evidence/
+          if-no-files-found: error
