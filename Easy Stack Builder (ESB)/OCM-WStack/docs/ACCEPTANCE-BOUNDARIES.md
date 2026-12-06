@@ -43,8 +43,9 @@ Paths below are relative to the module. Named functions refer to
 For each pending row record: original criterion; tested source and image digests;
 test scope and result; receipt path; supplier contribution; external input or
 decision; named owner; next action; and principal acceptance/date. Proposed
-parameters stay proposed until agreed. Security work excluded from a particular
-review does not remove original requirements or convert them into passes.
+parameters stay proposed until agreed. N-03 and N-04 are **Partial**: implemented
+controls are credited, with original requirements and remaining evidence retained.
+See [security controls and ownership](SECURITY-CONTROLS-AND-OWNERSHIP.md).
 
 The practical decision set is: verification workflow, Clearing provider/inputs,
 temporary encrypted recovery retention, native image baseline, full-stack versus

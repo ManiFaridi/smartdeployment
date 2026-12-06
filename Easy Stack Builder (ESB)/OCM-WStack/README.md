@@ -584,6 +584,10 @@ Version strings that do not follow 12.6.4: the `charts-gateway` and `charts-dash
 
 ## Security notes
 
+CR01 rows **N-03 and N-04 are Partial**: existing controls are implemented, while
+complete acceptance evidence remains pending. See [controls and ownership](docs/SECURITY-CONTROLS-AND-OWNERSHIP.md)
+for the module/ORCE/platform split, source evidence and outstanding checks.
+
 - **Do not expose `/orce/editor/` publicly.** The runtime HTTPRoute matches the prefix `/orce` (`charts-runtime/templates/runtime.yaml`). The Node-RED editor is therefore reachable on the internet and protected only by the editor password. **Recommendation**: restrict it, for example with a gateway rule or IP allow-list for `/orce/editor`, or a separate route. Until then, use strong unique editor credentials and, where possible, open it only through `kubectl -n ocm-wstack port-forward svc/ocm-orce 1880:80` (`http://127.0.0.1:1880/orce/editor/`).
 - **HSTS and CSP.** For API responses (`/orce/ui-api/v1`), the runtime sets `Content-Security-Policy` (`default-src 'self'`, `frame-ancestors 'none'`, …), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` and `Permissions-Policy` (`charts-runtime/templates/config.yaml`). The UI page `/orce/` and its static files carry only `X-Content-Type-Options`. It sets **no `Strict-Transport-Security`**. **Recommendation**: add HSTS (for example `max-age=31536000; includeSubDomains` after checking every subdomain) at Envoy or in the middleware. Also add these headers to the UI page and review CSP for the editor; neither receives them.
 - Keep **Public dashboards** off unless they are needed. When on, Argo CD runs with `server.insecure=true` behind the TLS-terminating gateway, and the dashboards are internet-facing with admin accounts.
