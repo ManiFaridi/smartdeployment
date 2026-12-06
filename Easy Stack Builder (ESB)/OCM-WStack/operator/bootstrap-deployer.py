@@ -27,7 +27,7 @@ def resources(image, username, password_hash, storage_class=''):
                       'automountServiceAccountToken': False,
                       'containers': [{
                           'name': 'orce', 'image': image,
-                          'command': ['node', '/opt/maestro/MBE/packages/node_modules/node-red/red.js',
+                          'command': ['/sbin/tini', '--', 'node', '/opt/maestro/MBE/packages/node_modules/node-red/red.js',
                                       '--userDir', '/data', '--settings', '/settings/settings.js'],
                           'env': [{'name': env, 'valueFrom': {'secretKeyRef': {'name': 'deployer-login', 'key': key}}}
                                   for env, key in [('ESB_DEPLOYER_USERNAME', 'username'), ('ESB_DEPLOYER_PASSWORD_HASH', 'password-hash')]],

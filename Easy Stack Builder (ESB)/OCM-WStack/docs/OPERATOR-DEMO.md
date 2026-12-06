@@ -92,6 +92,7 @@ python3 operator/bootstrap-deployer.py --kubeconfig "$KUBECONFIG" \
 Enter a new rehearsal password at the two private terminal prompts. The helper
 checks the exact cluster UID, fresh ESB namespaces, Ready nodes and storage;
 then creates `esb-bootstrap`, a 2 GiB PVC and one authenticated ORCE Deployment.
+The image's `tini` process runs as PID 1 to reap completed deployment subprocesses.
 It does not create a public Service, mount a service-account token, install ESB
 or start deployment. It refuses to overwrite an existing bootstrap namespace.
 If creation stops partway, inspect the receipt and resources before retrying;
@@ -127,7 +128,7 @@ tool/version failures before continuing. No privileged mode or Docker socket is
 needed: ESB invokes kubectl/Helm against the uploaded kubeconfig.
 
 ```sh
-docker run --name esb-mani-deployer \
+docker run --init --name esb-mani-deployer \
   -p 127.0.0.1:1880:1880 -v esb-mani-deployer-data:/data \
   -v "$PWD:/handover:ro" --entrypoint bash \
   ecofacis/xfsc-orce:2.0.15@sha256:cd1ca5f52fb3f907daebc5e1de0dc2032b14d1541b246cedde79b03a47a30973 \
@@ -153,7 +154,8 @@ python3 operator/make-flow.py --config ../esb-private/deployment.json \
 
 In ORCE use **Menu → Import → select a file to import**, select `esb-flow.json`,
 press **Import**, then open the **ESB fresh-cluster rehearsal** tab. Double-click
-**Full ESB on fresh cluster**, type **OCM-W-Stack**, category **Easy Stack Builder**.
+**Full ESB on fresh cluster** to open its settings. Its node type is
+**OCM-W-Stack**, in the **Easy Stack Builder** category.
 Check **Access → Native image baseline**. Upload kubeconfig, TLS full chain/key
 and enter the two new passwords in credential fields. Press **Done**, then the editor's **Save & Deploy**
 button to save the flow; this does not run cluster deployment. The **deploy Inject
@@ -235,13 +237,15 @@ automated by this guide.
 ```sh
 git clone https://github.com/eclipse-xfsc/smartdeployment.git
 cd smartdeployment
-git fetch origin pull/10/head
+git fetch origin
 git checkout --detach <agreed-full-commit>
 cd 'Easy Stack Builder (ESB)/OCM-WStack'
 npm pack --ignore-scripts
 sha256sum orce-esb-ocmwstack-12.6.4.tgz
 ```
 
-Use the full commit in the handover manifest and verify it after fetch. Version
+If the manifest identifies an unmerged PR, first fetch its exact head with
+`git fetch origin pull/<PR-number>/head`. Use the full commit in the handover
+manifest and verify it after checkout with `git rev-parse HEAD`. Version
 12.6.4 alone does not identify this candidate. An open PR is not a merged release.
 See [acceptance boundaries](ACCEPTANCE-BOUNDARIES.md) for retained decisions.
