@@ -1197,7 +1197,11 @@ const ProvenanceGraph = {
       pre
     } = props.controller;
     return () => {
-      const g = props.graph;
+      const g = {...props.graph, nodes: props.graph.nodes.map(node => ({
+        ...node,
+        label: node.holder ? holderLabel({holder: node.holder}, t) :
+          (typeof node.label === 'string' && node.label ? node.label : t('notDeclared'))
+      }))};
       const entities = g.nodes.filter(n => n.kind === 'identity'),
         creds = g.nodes.filter(n => n.kind === 'credential'),
         positions = new Map();
@@ -2854,7 +2858,18 @@ const App = {
         }, Object.keys(locales).map(l => h('option', {
           value: l
         }, l.toUpperCase()))), s.me ? button('changePassword', () => s.passwordEditing = true) :
-        null, s.me ? button('logout', () => {
+        null, s.me ? button('logout', async () => {
+          if (s.busy) return;
+          s.busy = true;
+          s.error = null;
+          try {
+            await auth.logout();
+          } catch (error) {
+            s.error = {code: error.message};
+            s.busy = false;
+            return;
+          }
+          // Keep the login form disabled until logout redirects to a fresh page.
           abort.abort();
           socket?.disconnect();
           clearInterval(timer);
@@ -2865,7 +2880,6 @@ const App = {
           s.result = null;
           s.claims = {};
           s.offer = '';
-          auth.logout();
         }) : null
       ])]),
       (s.me?.passwordChangeRequired || s.passwordEditing) ? h('main', {
