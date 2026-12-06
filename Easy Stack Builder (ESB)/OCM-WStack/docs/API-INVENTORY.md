@@ -1,12 +1,14 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
+> Current functional-review candidate, updated 6 December 2026. Runtime contracts below reflect the accompanying source; principal acceptance remains pending. See [REVIEW-DECISIONS.md](REVIEW-DECISIONS.md) and [LIVE-BDD.md](LIVE-BDD.md).
+
 # OCM-WStack: API and Endpoint Inventory
 
 Module: FACIS Easy Stack Builder (ESB), `OCM-WStack`. Context: ESB ICAM Change Request CR01.
 
 ## About this inventory
 
-- **Code basis.** The branch of the follow-up pull request, based on `main` commit `e5c7b44`. Compared with that commit, the branch changes version strings to `12.6.4`, including two hard-coded version strings in `flows.json`, and UI text; no route of `/orce/ui-api/v1` changes. The deployer no longer renders the public offering test route (`deployment/assets.sh`). Paths are relative to `Easy Stack Builder (ESB)/OCM-WStack/`.
+- **Code basis.** The accompanying review branch, including JWT verification, native renewal, scoped NATS invalidations and Socket actions. Version `12.6.4` is package lineage, not a unique source or image identity; record the Git SHA and image digest for every acceptance run. Paths are relative to `Easy Stack Builder (ESB)/OCM-WStack/`.
 - **How section 1 was derived.** `charts-runtime/files/flows.json` was parsed with `python -I -X utf8`: `http in` nodes, function nodes, tabs and wiring. The 57 `/orce/ui-api/v1` routes were cross-checked against the route table `definitions` in `flows.json › runtime` (id `ocm-library-28`).
   - Every `http in` route maps to a definition or to one of the 7 special-cased paths in `Runtime.handle`, and every definition has an `http in` node.
 - **NATS and links.** `flows.json` contains **no NATS nodes and no link nodes**. NATS is used through the `nats` npm client inside `flows.json › events`.
@@ -42,7 +44,7 @@ These rules apply to all routes in 1.3 unless the route says otherwise. They are
 | Live hint | After each mutation a `resync` hint is emitted to the Socket.IO clients (1.5). |
 | Success envelope | `200` or `202` with `{type: <action>, auth: {subject}, data, requestId}`, plus header `X-Request-Id` and `Cache-Control: no-store`. `202` is used when `data.state` is `unknown`, `dispatching` or `pending`. |
 | Offer results | If `data.offer` is present, the runtime adds `data.offerUrl` (`openid-credential-offer://?…`). If that URL is shorter than 2,000 bytes it also adds `data.offerQr` (PNG data URL from `qrcode`). |
-| Error envelope | `{error: {code, requestId, [operationId, operationState], [upstream], [upstreamStatus], [reason]}, requestId}`. Upstream response bodies are never passed through. Denials (401 or 403 with a resolved session) are written to `ui_audit_log`. |
+| Error envelope | `{type: action or "error", auth: {subject} or null, data: null, error: {code, requestId, [operationId, operationState], [upstream], [upstreamStatus], [reason]}, requestId}`. Upstream response bodies are never passed through. Denials (401 or 403 with a resolved session) are written to `ui_audit_log`. |
 | Unhandled errors | Default `500 INTERNAL_ERROR`. *(Observation: for non-application exceptions the code sets `code = e.code \|\| 'INTERNAL_ERROR'`, so a driver error code could appear in place of `INTERNAL_ERROR`.)* |
 
 **Upstream error mapping** (`flows.json › http`, `request`, `Client.call`). These codes can occur on any route that calls a native service.
@@ -54,7 +56,7 @@ These rules apply to all routes in 1.3 unless the route says otherwise. They are
 | Other non-2xx | `502 UPSTREAM_REJECTED` |
 | Timeout | `504 UPSTREAM_TIMEOUT` |
 | Connection error | `503 UPSTREAM_UNAVAILABLE` |
-| Circuit open (3 consecutive transient failures, 30 s) | `503 UPSTREAM_CIRCUIT_OPEN` |
+| Circuit open (3 consecutive transient failures, 5 s) | `503 UPSTREAM_CIRCUIT_OPEN` |
 | Non-JSON response | `502 UPSTREAM_PROTOCOL_ERROR` |
 | Response over 2 MiB | `502 UPSTREAM_RESPONSE_TOO_LARGE` |
 | Invalid service URL | `500 CONFIGURATION_ERROR` |
@@ -145,17 +147,17 @@ Legend:
 
 | # | Method | Path | Auth | CSRF | Idem. | Purpose | Upstream called | Main error codes |
 | --: | --- | --- | --- | :-: | :-: | --- | --- | --- |
-| 24 | GET | `/credentials` | `credentials.read` | no | no | List credentials, with display summary and lifecycle status. Query: `q`, `type`, `status`, `sort` (`id`, `issuedAt`, `expiresAt`), `direction`, `pageSize` (1–100, default 25), `cursor`. | Storage list; NATS `status.data` (at most 16 status checks per request, 4 in parallel) | `400 VALIDATION_ERROR`; upstream codes and Storage reasons |
+| 24 | GET | `/credentials` | `credentials.read` | no | no | List credentials, with display summary and lifecycle status. Query: `q`, `type`, `status`, `sort` (`id`, `issuedAt`, `expiresAt`), `direction`, `pageSize` (1–100, default 25), `cursor`. | Storage list; NATS `status.data` (8 concurrent native status checks within a 10 s budget; unresolved records remain explicit) | `400 VALIDATION_ERROR`; upstream codes and Storage reasons |
 | 25 | GET | `/credentials/:id` | `credentials.read` | no | no | Detail: claims, raw credential, capabilities, declared provenance. | Storage list | 404, `422 UNSUPPORTED_FORMAT` |
 | 26 | GET | `/credentials/:id/lifecycle` | `credentials.read` | no | no | Availability of verify, revoke and delete for the caller. Failures are reported in the body (`state: pending` or `blocked`). | Storage list | (in body) |
 | 27 | POST | `/credentials/import` | `credentials.receive` | yes | yes | Body `{credential}` (JSON object or compact JWT/SD-JWT, at most 1 MiB). Stored with credential id = operation `requestId`. | Storage `PUT …/credentials/{requestId}`; Storage list for lifecycle (only with `credentials.read`) | `400 VALIDATION_ERROR`, `413 CREDENTIAL_TOO_LARGE`, `422 UNSUPPORTED_FORMAT` |
 | 28 | DELETE | `/credentials/:id` | `credentials.delete` | yes | yes | Delete the local copy. This does not revoke the credential. | Storage `DELETE …/credentials/{id}`; reconcile via Storage list | 404 |
-| 29 | POST | `/credentials/:id/verify` | `credentials.verify` | yes | no | Native verification. Writes a `verification_events` record (TTL 90 days). Returns `overall` = `valid`, `invalid`, `indeterminate` or `unsupported`. Only `ldp_vc` and `dc+sd-jwt` are sent to the Signer. | Storage list; Signer `POST /v1/credential/verify` | 404; otherwise 200 with `overall` and `code` (e.g. `UNSUPPORTED_FORMAT`, `NATIVE_VERIFICATION_UNAVAILABLE`) |
+| 29 | POST | `/credentials/:id/verify` | `credentials.verify` | yes | no | Native Signer verification combined with a fresh native Status result and declared validity dates. A negative native verdict or revoked/expired/not-yet-valid lifecycle is invalid; an unavailable required status is indeterminate. Writes a `verification_events` record (TTL 90 days). Returns `overall` = `valid`, `invalid`, `indeterminate` or `unsupported`. Supported native formats are `ldp_vc`, `dc+sd-jwt` and `jwt_vc_json`. Compact JWT bytes are passed unchanged (base64 transport); decoding alone is never a verification verdict. The JWT candidate also handles the top-level VC 2.0 `vc+jwt` representation when its DID verification method is available to Signer. | Storage list; Signer `POST /v1/credential/verify`; NATS `status.data` when declared | 404; otherwise 200 with `overall` and `code` (e.g. `UNSUPPORTED_FORMAT`, `NATIVE_VERIFICATION_UNAVAILABLE`) |
 | 30 | POST | `/credentials/:id/revoke` | `credentials.revoke` | yes | yes | Revoke through the status list. Only for credentials whose status list is on `{publicOrigin}` and whose issuer is in `issuerDids`. | Storage list; Status List `POST /status/{tenant}/{listId}/revoke/{index}`; reconcile via NATS `status.data` | `422 STATUS_FORMAT_UNSUPPORTED`, `CREDENTIAL_NOT_REVOCABLE` or `STATUS_NOT_MANAGED_HERE`; `504 OPERATION_OUTCOME_UNKNOWN` |
 | 31 | POST | `/credential-chains/resolve` | `credentials.read` | yes | no | Body `{root, chainName, chain[] (at most 32)}`. Native declared-chain resolution. | Storage `POST …/credentials/chain` | `400 VALIDATION_ERROR` |
 | 32 | GET | `/offers` | `credentials.receive` | no | no | Pending credential offers of the group. | Retrieval `GET /v1/tenants/{tenant}/offering/list/{group}` | `502 UPSTREAM_PROTOCOL_ERROR` |
 | 33 | POST | `/offers/import` | `credentials.receive` | yes | yes | Body `{offer, source}`. The offer can be an `openid-credential-offer:` link, an offer JSON object, or an envelope. `credential_issuer` and any `credential_offer_uri` host must be in `offerIssuerHosts` (default: `{tenantHost}` only). | optional HTTPS `GET <credential_offer_uri>`; Retrieval `PUT /v1/tenants/{tenant}/offering/retrieve/{group}` | `400 OFFER_ISSUER_NOT_ALLOWED`, `OFFER_SCHEME_UNSUPPORTED` or `VALIDATION_ERROR` |
-| 34 | POST | `/offers/:id/accept` | `credentials.receive` | yes | yes | Body `{txCode?}`. Accepts the offer, then persists the returned credentials in Storage and reads them back (`accepted-storage`). | Retrieval `DELETE /v1/tenants/{tenant}/offering/clear/{group}/{id}`; Storage list, `PUT`, list | `422 RETRIEVAL_CREDENTIAL_FORMAT_UNSUPPORTED`; `202` with `state: unknown` and `code` `ACCEPTED_STORAGE_UNCONFIRMED` or `ACCEPTED_CREDENTIAL_RESPONSE_INVALID` |
+| 34 | POST | `/offers/:id/accept` | `credentials.receive` | yes | yes | Body `{txCode?}`. Accepts the offer and confirms the exact returned credentials through bounded native Storage readback (`accepted-storage`); no duplicate UI write. | Retrieval `DELETE /v1/tenants/{tenant}/offering/clear/{group}/{id}`; Storage list/readback | `422 RETRIEVAL_CREDENTIAL_FORMAT_UNSUPPORTED`; `202` with `state: unknown` and `code` `ACCEPTED_STORAGE_UNCONFIRMED` or `ACCEPTED_CREDENTIAL_RESPONSE_INVALID` |
 | 35 | POST | `/offers/:id/reject` | `credentials.receive` | yes | yes | Reject an offer. Body `{txCode?}`. | Retrieval `DELETE …/offering/clear/{group}/{id}` with `accept: false` | 404 |
 
 #### Provenance tab
@@ -181,12 +183,12 @@ For rows 38–42 the clearing code additionally requires `credentials.read` and 
 
 | # | Method | Path | Auth | CSRF | Idem. | Purpose | Upstream called | Main error codes |
 | --: | --- | --- | --- | :-: | :-: | --- | --- | --- |
-| 43 | POST | `/credentials/:id/refresh` | `credentials.issue` | yes | yes | Forwards the body unchanged to an operator-configured URL. Returns `{state: "submitted", upstreamResult}`; this does not prove reissuance. | Storage list (scope check); `POST` to `OCM_CREDENTIAL_REFRESH_URL` or `credentialRefreshUrl` with native scope headers, 15 s timeout | `503 REFRESH_ENDPOINT_NOT_CONFIGURED` (default), `500 REFRESH_ENDPOINT_INVALID`, 404 |
+| 43 | POST | `/credentials/:id/refresh` | `credentials.issue` | yes | yes | Default: `{targetDid, validFrom, validUntil}` requests a new native offer for the same holder and locally managed issuer. Reject revoked/inactive native status and nonextended expiry. Original credential stays stored; response includes `replacesCredentialId`, `refreshConfirmation: "awaiting-acceptance"`, offer and lifecycle. If an external refresh URL is explicitly configured, its documented contract takes precedence and reports submitted rather than confirmed renewal. | Storage detail/status, issuer metadata and native issuance NATS; optional configured external POST | `TARGET_DID_MISMATCH`, `REFRESH_VALIDITY_NOT_EXTENDED`, `REFRESH_ISSUER_NOT_LOCAL`, `REFRESH_REVOKED`, `REFRESH_STATUS_NOT_ACTIVE`, `ISSUER_TEMPLATE_UNAVAILABLE`; external `REFRESH_ENDPOINT_*` |
 | 44 | GET | `/credential-types` | `credentials.issue` | no | no | Catalog: issuer metadata types, registry entries and the four required business types (`ComplianceCredential`, `MembershipCredential`, `ParticipantCredential`, `ServiceOfferingCredential`). | NATS `wellknown.issuer.metadata`; Mongo `credential_types` | `503 REGISTRY_LIMIT` |
 | 45 | POST | `/credential-types` | `credentials.issue` | yes | yes | Body `{id, name, description, format, issuerConfigurationId, fields}`. | NATS `wellknown.issuer.metadata`; Mongo | `400 VALIDATION_ERROR`, `409 CREDENTIAL_TYPE_EXISTS`, `422 ISSUER_TEMPLATE_UNAVAILABLE` |
 | 46 | PATCH | `/credential-types/:id` | `credentials.issue` | yes | yes | Update a type, with optimistic `revision`. | as #45 | `400 TYPE_ID_IMMUTABLE`, 404, `409 REGISTRY_CHANGED` |
 | 47 | DELETE | `/credential-types/:id` | `credentials.issue` | yes | yes | Body `{revision}`. | as #45 | 404, `409 REGISTRY_CHANGED` |
-| 48 | POST | `/issuance` | `credentials.issue` | yes | yes | Body `{credentialConfigurationId, claims}` (claims at most 64 KiB). Returns an offer plus `offerUrl` and `offerQr`. | NATS `wellknown.issuer.metadata`; Dummy Content Signer `GET /internal/tenants/{tenant}`; NATS request on `<topic>.request` (CloudEvent `issuance.request`, 10 s) | `400 UNKNOWN_CREDENTIAL_TYPE`, `413 CLAIMS_TOO_LARGE`, `422 ISSUER_TEMPLATE_UNAVAILABLE`, `502 ISSUANCE_REJECTED`, `503 NATS_REQUIRED_FOR_ISSUANCE`, `ISSUANCE_NO_RESPONDERS`, `ISSUER_TENANT_NOT_REGISTERED`, `ISSUER_INITIALIZING` or `ISSUER_TENANT_CONFIGURATION_CONFLICT`, `504 OPERATION_OUTCOME_UNKNOWN` |
+| 48 | POST | `/issuance` | `credentials.issue` | yes | yes | Body `{credentialConfigurationId, claims, targetDid?, validFrom?, validUntil?}` (claims at most 64 KiB). Target and validity are validated together before native dispatch; metadata must advertise `schema.x-ocm-issuance-options = 1`. Returns an offer plus `offerUrl` and `offerQr`. | NATS `wellknown.issuer.metadata`; Dummy Content Signer `GET /internal/tenants/{tenant}`; NATS request on `<topic>.request` (CloudEvent `issuance.request`, 10 s) | `400 UNKNOWN_CREDENTIAL_TYPE`, `413 CLAIMS_TOO_LARGE`, `422 ISSUER_TEMPLATE_UNAVAILABLE`, `502 ISSUANCE_REJECTED`, `503 NATS_REQUIRED_FOR_ISSUANCE`, `ISSUANCE_NO_RESPONDERS`, `ISSUER_TENANT_NOT_REGISTERED`, `ISSUER_INITIALIZING` or `ISSUER_TENANT_CONFIGURATION_CONFLICT`, `504 OPERATION_OUTCOME_UNKNOWN` |
 | 49 | GET | `/issuance/:id` | `credentials.issue` | no | no | The caller's own operation record by `requestId`. Payloads are not stored. | Mongo `operation_jobs` | 404 |
 
 #### Relationships tab
@@ -194,8 +196,8 @@ For rows 38–42 the clearing code additionally requires `credentials.read` and 
 | # | Method | Path | Auth | CSRF | Idem. | Purpose | Upstream called | Main error codes |
 | --: | --- | --- | --- | :-: | :-: | --- | --- | --- |
 | 50 | GET | `/relationships` | `relationships.read` | no | no | DIDComm connections of `{group}`. | DIDComm `GET /admin/connections?group={group}` | `502 UPSTREAM_PROTOCOL_ERROR` |
-| 51 | POST | `/relationships/invitations` | `relationships.write` | yes | yes | Body `{}`. Creates an invitation, returned as text. | DIDComm `POST /admin/invitation` | upstream codes |
-| 52 | POST | `/relationships/accept` | `relationships.write` | yes | yes | Body `{invitation}`. Must be an `https:` URL whose host is in `relationshipHosts` (default `{tenantHost}`). | DIDComm `POST /admin/connections/accept` | `400 INVALID_INVITATION_URL` or `RELATIONSHIP_HOST_NOT_ALLOWED` |
+| 51 | POST | `/relationships/invitations` | `relationships.write` | yes | yes | Body `{}`. Returns `{state, invitation, requestId}`; the UI preserves the receipt ID and offers a separate invitation-copy button. | DIDComm `POST /admin/invitation` | upstream codes |
+| 52 | POST | `/relationships/accept` | `relationships.write` | yes | yes | Body `{invitation}`. Requires an allowed HTTPS host. Returns native `recipientDid` separately from `peer`, the connection key confirmed by native readback in the caller's group. `relationshipConfirmation` is `confirmed` or `unconfirmed`; an unconfirmed accepted operation must not be repeated. The direct-actions UI fills the Peer DID only after confirmation. | DIDComm `POST /admin/connections/accept`, then scoped connection readback | `400 INVALID_INVITATION_URL` or `RELATIONSHIP_HOST_NOT_ALLOWED`; upstream codes |
 | 53 | GET | `/relationships/:id` | `relationships.read` | no | no | One connection. Returns 404 if it belongs to another group. | DIDComm `GET /admin/connections/{id}` | 404 |
 | 54 | PATCH | `/relationships/:id` | `relationships.write` | yes | yes | Body `{label}` (at most 128 characters). | DIDComm `GET`, then `PUT /admin/connections/{id}` | 400, 404 |
 | 55 | DELETE | `/relationships/:id` | `relationships.write` | yes | yes | Delete a connection. | DIDComm `GET`, then `DELETE /admin/connections/{id}` | 404 |
@@ -220,7 +222,7 @@ For rows 38–42 the clearing code additionally requires `credentials.read` and 
 
 ### 1.5 Socket.IO channel
 
-- **Endpoint.** Namespace `/orce`, path `/orce/socket.io`. The client uses the WebSocket transport only and no automatic reconnection (`index.js › connect`).
+- **Endpoint.** Namespace `/orce`, path `/orce/socket.io`. The client uses the WebSocket transport with bounded reconnect/backoff and a polling fallback (`realtime.mjs`). Reconnection triggers a fresh authorized read.
 - **Handshake** (`flows.json › Authenticate live UI connections`):
   - session cookie;
   - `auth.csrfToken`, checked as in 1.1;
@@ -228,11 +230,12 @@ For rows 38–42 the clearing code additionally requires `credentials.read` and 
   - at least one permission;
   - no pending password change.
 - **Re-checks.** The session is re-validated every 5 s and on every client packet.
-- **Allowed packets.** Clients may only send `ui:ack` packets, which are rate-limited per subject.
+- **Allowed packets.** `ui:ack` and `ui:action`. An action packet is `{type: runtimeAction, data: {key?, body?, query?}, csrfToken, idempotencyKey?}`. It resolves through the same HTTP route table and session, scope, permission, audit and idempotency checks. The callback receives the ordinary response envelope plus `httpStatus`. Authentication, password changes and readiness use their dedicated HTTP routes; they are not extra Socket actions.
 - **Disconnect** at session expiry or on any failed check.
-- **Server events.** The server emits `ui:hint` `{type, requiresRefresh: true}` only. Types:
+- **Server hints.** `ui:hint` carries `{type, requiresRefresh: true}`; it contains no credential data. Types:
   - `resync`: after mutations and on NATS reconnect or disconnect;
-  - `offers.changed`: after issuance and on matching NATS events.
+  - `offers.changed`: on matching offer publication;
+  - `relationships.changed`: on scoped native invitation completion.
 
 ---
 
@@ -253,7 +256,7 @@ For rows 38–42 the clearing code additionally requires `credentials.read` and 
   | `x-groupid` | `{group}` |
   | `x-group` | `cryptoGroup` (= `{tenant}`) |
   | `x-namespace` | `cryptoNamespace` (= `ocm-wstack`) |
-  | `x-origin` | `{publicOrigin}` |
+  | `x-origin` | UI `publicOrigin`; native issuer registration uses the separate `issuerPublicOrigin` |
   | `authorization: Bearer …` | only if `nativeToken` is configured; the deployer does not set it |
 
   Signer verification is the exception: it sends only `authorization` (if configured) and `x-format`.
@@ -267,18 +270,18 @@ The "Pinned chart" column names the chart directory in `eclipse-xfsc/deployment`
 | --- | --- | --- | --- | --- |
 | **Storage** | `http://storage-service.ocm-wstack.svc.cluster.local:8080` | `OCM W-Stack/Storage Service` | `POST /v1/tenants/{tenant}/storage/{region}/{country}/{account}/credentials` (empty body, `content-type: application/json`) = list; `PUT …/credentials/{id}` (raw credential) = store; `DELETE …/credentials/{id}`; `POST …/credentials/chain`; diagnostics: `GET /v1/metrics/health`, `GET /swagger/doc.json` | System of record for credentials. Routes 24–31, 34, 36, 38, 41–43; native probe; `diagnose-storage`. `{region}` and `{country}` come from the Retrieval chart values or Deployment env `CREDENTIALRETRIEVAL_REGION` and `CREDENTIALRETRIEVAL_COUNTRY` (default `EU`/`DE`; `services.sh › discover_storage_scope`). Version hints in code comments: "Storage 1.2.5" (`storage-path`) and "Storage 1.3.0" (`adapters`). These are inconsistent and not enforced. |
 | **Retrieval** | `http://credential-retrieval-service.ocm-wstack.svc.cluster.local:8080` | `OCM W-Stack/Credential Retrieval` | `GET /v1/tenants/{tenant}/offering/list/{group}`; `PUT /v1/tenants/{tenant}/offering/retrieve/{group}` with `{credential_offer: "openid-credential-offer://?…"}`; `DELETE /v1/tenants/{tenant}/offering/clear/{group}/{requestId}` with `{accept, holderKey: "eckey", holderNamespace: "ocm-wstack", holderGroup: {tenant}, tx_code?}` | Offer intake, listing, acceptance and rejection (routes 32–35); native probe. The deployer also enforces `Recreate` rollouts and can repair a dirty V001 migration through Cassandra (`services.sh › repair_retrieval`, `retrieval-recovery.sh`). That repair is permitted only for the images `node-654e3bca7fbeeed18f81d7c7.ps-xaas.io/ocm-wstack/credential-retrieval-service:1.1.5` and `:1.1.7-alpha` with fixed digests (`assets.sh › retrieval_recovery_contract`). |
-| **Signer** | `http://signer.ocm-wstack.svc.cluster.local:8080` | *(inference)* `OCM W-Stack/Crypto Service`. No chart named "Signer" is listed; the code comment "Crypto 2.3.7" sits at this call. | `POST /v1/credential/verify` with header `x-format` and body `{credential: <base64>, disclosureFrame: []}` (the latter for SD-JWT only). The response must contain boolean `valid`, and may contain `disclosedCredential`. | Credential verification (route 29) |
-| **Status List** | `http://status-list-service.ocm-wstack.svc.cluster.local:8080` | `OCM W-Stack/Status List Service Chart` | `POST /status/{tenant}/{listId}/revoke/{index}`. The response must echo `tenantId`, `listId`, `index` and `status: "revoked"`. | Revocation (route 30). The status *read* goes over NATS (2.3). Supported status list URLs: `{publicOrigin}/api/status/{n}` or `{publicOrigin}/status/{tenant}/{n}`. Supported types: `TokenStatusList`, `StatusList2021Entry`, `BitstringStatusListEntry` (revocation purpose); index ≤ 16,777,215. |
-| **DIDComm connector** | `http://didcomm-connector.ocm-wstack.svc.cluster.local:9090` | `OCM W-Stack/Didcomm` | `GET /admin/connections?group={group}`; `GET`, `PUT` and `DELETE /admin/connections/{id}`; `POST /admin/invitation` (text response) and `POST /admin/connections/accept`, both with `{protocol: "nats", topic: "didcomm-connector", eventType: "didcomm.message", properties: {}, group}`; `POST /admin/connections/block/{id}` and `/unblock/{id}` | Relationships (routes 50–57), provenance connection join (36), native probe. The tenant route `POST /api/didcomm/message/receive` → `didcomm-connector:9090 /message/receive` is added by `assets.sh › tenant_values` unless `runtimeServices.didcomm` is set. |
-| **Dummy Content Signer** (issuer bootstrap) | `http://dummycontentsigner.ocm-wstack.svc.cluster.local:8080` (`issuerBootstrapUrl`; runtime fallback `http://dummycontentsigner:8080`) | `OCM W-Stack/Dummy Content Signer` | `GET /internal/tenants/{tenant}`. A `PUT` of the same path with `{credentialIssuer, authorizationServers, credentialEndpoint}` happens only if `managedUpstreamTenant` is false. The default is `true`, so the module never writes. | Checks that the issuer tenant is registered with `credentialIssuer = {publicOrigin}`, `authorizationServers = [{publicOrigin}]` and `credentialEndpoint = {publicOrigin}/api/credential`. Runs every 30 s and before each issuance (`flows.json › issuer-bootstrap`). Who registers the tenant is *not verified*; presumably the upstream tenant chart's `registration-cron`. |
+| **Signer** | `http://signer.ocm-wstack.svc.cluster.local:8080` | `OCM W-Stack/Crypto Service`; Service and Deployment name `signer`. Source comments containing a version are not image pins. | `POST /v1/credential/verify` with header `x-format` and body `{credential: <base64>, disclosureFrame: []}` (the latter for SD-JWT only). The response must contain boolean `valid`, and may contain `disclosedCredential`. | Credential verification (route 29) |
+| **Status List** | `http://status-list-service.ocm-wstack.svc.cluster.local:8080` | `OCM W-Stack/Status List Service Chart` | `POST /status/{tenant}/{listId}/revoke/{index}`. The response must echo `tenantId`, `listId`, `index` and `status: "revoked"`. | Revocation (route 30). The status *read* goes over NATS (2.3). Supported status list URLs: `{publicOrigin}/api/status/{n}` or `{publicOrigin}/status/{tenant}/{n}`. Supported references: `TokenStatusList`, `StatusList2021Entry`, `BitstringStatusListEntry`, and legacy native `StatusList2021` / `BitstringStatusList` entries (revocation purpose). Locally owned lists are checked using their signed Token Status List representation; index ≤ 16,777,215. |
+| **DIDComm connector** | `http://didcomm-connector.ocm-wstack.svc.cluster.local:9090` | `OCM W-Stack/Didcomm` | `GET /admin/connections?group={group}`; `GET`, `PUT` and `DELETE /admin/connections/{id}`; `POST /admin/invitation` (text response) and `POST /admin/connections/accept`, both with `{protocol: "nats", topic: didcommTopic, eventType: didcommEventType, properties: {tenant_id, group_id}, group}` (accept also carries `invitation`); `GET /admin/connections/isblocked/{id}`; `POST /admin/connections/block/{id}` and `/unblock/{id}` | Relationships (routes 50–57), provenance connection join (36), native probe. The tenant route `POST /api/didcomm/message/receive` → `didcomm-connector:9090 /message/receive` is added by `assets.sh › tenant_values` unless `runtimeServices.didcomm` is set. |
+| **Dummy Content Signer** (issuer bootstrap) | `http://dummycontentsigner.ocm-wstack.svc.cluster.local:8080` (`issuerBootstrapUrl`; runtime fallback `http://dummycontentsigner:8080`) | `OCM W-Stack/Dummy Content Signer` | `GET /internal/tenants/{tenant}`. With `managedUpstreamTenant: false`, missing or mismatching registration is repaired by `PUT` of `{credentialIssuer, authorizationServers, credentialEndpoint, nonceEndpoint, statusEndpoint, schemaEndpoint}`. With the default `true`, missing/mismatching registration is an error and no write occurs. | Validates all six fields. `issuerPublicOrigin` defaults to the UI `publicOrigin`; a separately hosted UI must set the actual native issuer origin. `issuerCredentialEndpoint` takes precedence; otherwise the credential path is `/api/issuance/credential`. Nonce/status/schema use `/api/nonce`, `/api/status`, `/api/schema` on the issuer origin. Runs every 30 s and before issuance; after a repair it waits 35 s for metadata publication. |
 | **Well-Known** | no HTTP call by the runtime | `OCM W-Stack/Well Known Chart` (`well-known-service`) | NATS `wellknown.issuer.metadata` (2.3) | Issuer metadata and credential-type catalog (routes 44–48). The public `/.well-known/*` endpoints are checked only by the deployer (2.4). |
-| **Credential Issuance** | no HTTP call by the runtime | `OCM W-Stack/Credential Issuance` | NATS issuance subject (2.3) | Issuance requests. *(inference: responder of `<topic>.request`; not identified in this repository.)* The advertised credential endpoint is `{publicOrigin}/api/credential`. |
+| **Credential Issuance** | no HTTP call by the runtime | `OCM W-Stack/Credential Issuance` | NATS issuance subject (2.3) | Issuance requests. *(inference: responder of `<topic>.request`; not identified in this repository.)* The configured issuer credential endpoint defaults to `{issuerPublicOrigin}/api/issuance/credential`. |
 | **Credential Verification Service** | not called by the runtime | `OCM W-Stack/Credential Verification Service Chart` | none | Configured by the deployer (`native-overrides.json`): `storageServiceUrl` = Storage; `externalPresentation.authorizeEndpoint` = `http://credential-verification-service.ocm-wstack.svc.cluster.local:8080/v1/tenants/{tenant}/presentation/`; NATS queue group; Cassandra keyspace `ocm`; pull secret `esb-ocm-public-registry` (empty `auths`). A tenant compatibility route `/api/presentation/proof` is added (`assets.sh › tenant_values`). |
 | **Pre-Authorization Bridge** | not called by the runtime | `OCM W-Stack/Pre Authorization Bridge Chart` | none | Injection `nats,redis,signer`. The guard `esb-ocm-guard` checks its Redis authentication and NATS listener. |
 | **Policy** | not called by the runtime | `OCM W-Stack/Policy Chart` | none | Image overridden to `node-654e3bca7fbeeed18f81d7c7.ps-xaas.io/tsa/policy:1.1.2`. Policies repository `https://github.com/eclipse-xfsc/rego-policies.git` (folder `Policies`). Addresses: universal resolver, Signer, `{publicOrigin}`. |
 | **SD-JWT Service** | not called by the runtime | `OCM W-Stack/SdJwt Service` | none | Native dependency. |
 | **Offering Dummy** | not called by the runtime | `OCM W-Stack/Offering Dummy` | Deployer only, through a localhost port-forward to `service/offering-dummy-credential-offering-bootstrap:8080`: `POST /api/offering/create` (`checks.sh › test_credentials`). The deployer does not render a public route for this service. | Test offer for the explicit `test-credentials` action. |
-| **Universal resolver** | `http://universal-resolver-service.infrastructure.svc.cluster.local:8080` | from the `INFRA/core` ApplicationSet | none by the runtime; the deployer checks port 8080 (`resolver_preflight`) | DID resolution for Policy, Verification and DIDComm |
+| **Universal resolver** | `http://universal-resolver-service.infrastructure.svc.cluster.local:8080` | from the `INFRA/core` ApplicationSet | `GET /1.0/identifiers/{encodedDid}` by runtime provenance; the deployer also checks port 8080 (`resolver_preflight`) | DID resolution for provenance and native Policy, Verification and DIDComm |
 
 ### 2.3 NATS
 
@@ -288,9 +291,11 @@ Server: `nats://nats.infrastructure.svc.cluster.local:4222` (`runtime-config.jso
 | --- | --- | --- | --- | --- | --- |
 | `status.data` | request/reply, 5 s | sends `status.data.verify`; expects `status.data` | Sends `{tenant_id, group_id, request_id, namespace, group, type, purpose: "revocation", index, statusUrl}`. Expects `{tenant_id, request_id, revocated: bool, suspended: bool}`. | Status in the credential list (24) and revoke reconciliation (30) | *(inference)* Status List service |
 | `wellknown.issuer.metadata` | request/reply, 5 s | `wellknown.issuer.metadata` | Sends `{tenant_id, request_id}`. Expects `Issuer.credential_configurations_supported`, where each entry may contain `topic`. | Credential-type catalog (44–48) | *(inference)* Well-Known service |
-| `<topic>.request` (from issuer metadata `topic`; `.request` appended if missing) or configured `credentialTypes[].subject` | request/reply, 10 s | `issuance.request` | Sends `{tenant_id, group_id, request_id, identifier, payload: claims}`. Expects `{request_id, tenant_id, [group_id], offer}`. | Issuance (48) | not identified in this repository |
+| `<topic>.request` (from issuer metadata `topic`; `.request` appended if missing) or configured `credentialTypes[].subject` | request/reply, 10 s | `issuance.request` | Sends `{tenant_id, group_id, request_id, identifier, payload: claims with optional _ocmIssuance: {targetDid, validFrom, validUntil}}`. Expects `{request_id, tenant_id, [group_id], offer}`. | Issuance (48) | not identified in this repository |
 | `retrieval.offering.publication` | subscribe (no queue group) | filter `retrieval.offering.received` | Accepted only if `data.tenant_id` and `data.group_id` match. Mapped to UI hint `offers.changed`. | Live refresh of offers | Retrieval (publisher) |
-| `ui.events.*` | subscribe | as configured | Allowed by `events.start`; none configured by default | (optional) | — |
+| `ui.events.ocm` | publish and subscribe | `ocm.ui.changed` | `{tenant_id, group_id}` only; filter both before emitting `resync`. | Committed UI mutations across replicas | UI runtimes |
+| `<didcommTopic>-invitation` | subscribe | configured `didcommEventType` | Completion properties must match tenant/group; emit `relationships.changed`. No subscription to the native command subject. | Peer acceptance completion | DIDComm |
+| Other explicit `ui.events.<name>` | subscribe | configured type | Scoped observer hints only | Optional configured integration | Operator-defined |
 
 - **Other subjects in the configuration.** `signer-topic` and `storage.service.store` appear in the Credential Verification Service environment (`deployment/templates/routing-patch.yaml`), and `didcomm-connector` / `didcomm.message` in the DIDComm settings. The UI runtime does not use them directly.
 - **Guard connections.** The guard `esb-ocm-guard` opens TCP connections to NATS port 4222 (ping) and port 8222 (monitoring connections) (`reconcile.sh › nats_connections`, `nats_ping`).
@@ -330,7 +335,7 @@ From `deployment/checks.sh`. These calls are made from the deployer host over th
 | Runtime and guard image | `ecofacis/xfsc-orce:2.0.15` (tag, not digest) |
 | Embedded MongoDB | `mongo:6.0.20` |
 | Policy image | `node-654e3bca7fbeeed18f81d7c7.ps-xaas.io/tsa/policy:1.1.2` (manifest checked by `policy_image_preflight`) |
-| Runtime npm (direct deps only; no lockfile, see ADR-003) | `node-red-contrib-uibuilder` 7.5.0, `vue` 3.5.13, `mongodb` 6.13.0, `nats` 2.29.2, `bcryptjs` 2.4.3, `qrcode` 1.5.4 |
+| Runtime npm (legacy install direct deps; optional prebuilt runtime uses its committed lockfile) | `node-red-contrib-uibuilder` 7.5.0, `vue` 3.5.13, `mongodb` 6.13.0, `nats` 2.29.2, `bcryptjs` 2.4.3, `qrcode` 1.5.4 |
 | Deployer npm | `bcryptjs` 2.4.3 (`package.json`) |
 | BDD tests | Python packages pinned in `test/bdd/requirements.txt` (`behave` 1.3.3 etc.) |
 
@@ -373,7 +378,7 @@ The runtime NetworkPolicy allows TCP 443 to `0.0.0.0/0` except `10.0.0.0/8`, `17
 
 **Gaia-X compliance dispatcher (lab)**
 
-Base URL `https://compliance-dispatcher.lab.gaia-x.eu/v3`, **hard-coded** in `flows.json › clearing` (`ENDPOINT`); see ADR-009. Expected verifier DID and `client_id`: `did:web:compliance-dispatcher.lab.gaia-x.eu:v3` and `decentralized_identifier:did:web:compliance-dispatcher.lab.gaia-x.eu:v3`.
+Base URL comes from `runtimeConfig.clearingCenter.url` (Helm values); the lab default is `https://compliance-dispatcher.lab.gaia-x.eu/v3`. The constructor validates the HTTPS base and derives its dispatcher identity. An alternate endpoint must implement the documented Loire protocol. A live acceptance run still requires an agreed operational endpoint and signed input credentials; a configured URL alone is not F-05 evidence.
 
 | # | Method and path (relative to the base) | Purpose |
 | --: | --- | --- |
@@ -399,7 +404,7 @@ Transport rules (`flows.json › clearing-transport`):
 | --- | --- | --- | --- |
 | Issuer DID document of the received ComplianceCredential: for `did:web:<host>` → `https://<host>/.well-known/did.json`; for `did:web:<host>:<path…>` → `https://<host>/<path…>/did.json`. `did:jwk` is resolved locally. | application ORCE (`clearing-jwt › issuerKey`) | each clearing exchange (verifying step) | Issuer key for signature verification. The host is whatever the credential declares; the dispatcher's own DID is expected *(not enforced)*. Same transport rules as above. |
 | `credential_offer_uri` from an imported offer | application ORCE (`adapters › importOffer`) | `POST /offers/import` | Download the offer object (HTTPS, 5 s, at most 16 KiB). The host must be in `offerIssuerHosts`, default `{tenantHost}` only, which `hostAliases` resolve to the in-cluster gateway. |
-| `OCM_CREDENTIAL_REFRESH_URL` (tab or ORCE environment) or `credentialRefreshUrl` (runtime configuration) | application ORCE (`adapters › refresh`) | `POST /credentials/:id/refresh` | Operator-defined. **Unset by default.** No deployer field exists for it: `normalize_config` does not pass `credentialRefreshUrl`, and `runtime-config.json` has no such key. |
+| `OCM_CREDENTIAL_REFRESH_URL` (tab or ORCE environment) or `credentialRefreshUrl` (runtime configuration) | application ORCE (`adapters › refresh`) | `POST /credentials/:id/refresh` | Operator-defined. **Unset by default.** CLI `credentialRefreshUrl` is validated and forwarded by the deployer. The explicit external URL is an override; with it unset, `modules/Issue` uses the native replacement-offer contract described in route 43. |
 | npm registry (npm default `https://registry.npmjs.org/`; no registry is configured in `seed.sh`, and whether the base image overrides it is *not verified*) | init container `seed-orce-runtime` | first start and after any seed change | `npm install` of the runtime dependencies (ADR-003) |
 
 ### 3.2 Called by the deployer (host running the deployer ORCE or `deploy.sh`)
@@ -436,8 +441,46 @@ Transport rules (`flows.json › clearing-transport`):
 
 ## 4. Open points for the reviewer
 
-1. **Signer chart mapping.** Which upstream chart provides Service `signer`? It is presumably `OCM W-Stack/Crypto Service` (2.2).
-2. **NATS responders.** Which services answer `status.data`, `wellknown.issuer.metadata` and the issuance subjects (2.3)?
-3. **Native image versions.** Record the container image tags of the native services at the pinned commit. They are not in this repository.
+1. **Verifier contract.** F-03 calls for direct Credential Verification Service equality. The implemented single-credential Signer plus Status path requires an accepted mapping; no approval is asserted here.
+2. **Native image deviation.** Seven companion service PRs supply the deployed functional fixes. F-09 requires a named acceptance of those reviewed digests instead of unchanged upstream images.
+3. **Release identity.** Export actual deployed image digests, the Helm values hash and the accepted Git SHA alongside this inventory; the handover images lock records the current review deployment, not an upstream release.
 4. **npm registry.** Confirm the npm registry the base image uses (3.1).
 5. **Per-peer login limit.** Confirm on a live system whether `req.socket.remoteAddress` behind Envoy is the client address or the Envoy pod address (ADR-005).
+
+
+## 5. Consumption schemas and requirement trace
+
+This table completes the per-call mapping in section 2. `S` means the tenant/group/namespace/origin headers and optional native Bearer token in 2.1; `V` means optional Bearer plus `x-format`; `N` means the configured NATS connection credentials and correlated CloudEvent. The runtime never sends the UI session cookie upstream. Empty request means no application payload. Object shapes below are the fields the UI consumes, not a claim that the upstream service has no other fields. All IDM numbers below have prefix `IDM.OCM.W-STACK.` and are traced from the original CR01 matrix. UI-only administration and infrastructure calls have no separate IDM endpoint ID in that matrix; the criterion is recorded instead of inventing one.
+
+| Native call | Auth | Request → consumed response | NATS relationship | Requirement trace |
+| --- | --- | --- | --- | --- |
+| Storage `POST …/credentials` | S | Empty → native grouped records, record identifier and exact credential payload | Reads may follow `ui.events.ocm` | 00027, 00040; F-02 |
+| Storage `PUT …/credentials/{id}` | S | Exact JSON VC or compact string → native acknowledgement; confirm via scoped list/readback | UI invalidation after commit | 00033; F-05/F-06 |
+| Storage `DELETE …/credentials/{id}` | S | Empty → acknowledgement; reconcile absence | UI invalidation | 00015, 00030, 00040; F-04 |
+| Storage `POST …/credentials/chain` | S | `{root, chain[], chainName}` → native composition, labelled declared/unverified | None | 00042; F-08 |
+| Retrieval `GET …/offering/list/{group}` | S | Empty → offers with request/offer IDs and issuer/configuration data | `retrieval.offering.publication` | 00033; F-06 |
+| Retrieval `PUT …/offering/retrieve/{group}` | S | `{credential_offer}` → intake acknowledgement; list confirms pending offer | Native offer publication | 00033; F-06 |
+| Retrieval `DELETE …/offering/clear/{group}/{requestId}` | S | `{accept,holderKey,holderNamespace,holderGroup,tx_code?}` → native clearance; acceptance requires exact Storage readback | Native retrieval publication; UI invalidation | 00033; F-06 |
+| Signer `POST /v1/credential/verify` | V | `{credential:base64,disclosureFrame?:[]}` → `{valid:boolean,disclosedCredential?:object}` | Status is a separate `status.data` request | 00055; F-03 mapping pending |
+| Status `POST /status/{tenant}/{listId}/revoke/{index}` | S | Empty → `{tenantId,listId,index,status:"revoked"}`; all identifiers checked | Subsequent `status.data` verifies current lifecycle | 00032; F-04 |
+| DIDComm `GET /admin/connections?group=…` | S | Empty → native connection records; expose peer DID, label, group, dates and declared metadata | Scoped invitation completion / UI invalidation | 00019–00024; F-07 |
+| DIDComm `GET /admin/connections/{did}` | S | Empty → exact native connection, with current block state queried separately | None | 00019–00024, 00042; F-07/F-08 |
+| DIDComm `GET /admin/connections/isblocked/{did}` | S | Empty → native block verdict, reflected in list/detail | None | 00019–00024; F-07 |
+| DIDComm `POST /admin/invitation` | S | `{protocol,topic,eventType,properties:{tenant_id,group_id},group}` → invitation URL (text) | `<didcommTopic>-invitation` observer | 00019–00024; F-07 |
+| DIDComm `POST /admin/connections/accept` | S | Invitation plus the same transport/scope fields → recipient DID; readback confirms manageable remote peer | Same observer | 00019–00024; F-07 |
+| DIDComm `PUT /admin/connections/{did}` | S | Preserve native routing/recipient fields; replace `properties.label` → acknowledgement | UI invalidation | 00019–00024; F-07 |
+| DIDComm `POST /admin/connections/block/{did}` | S | Empty → acknowledgement, then block-state read | UI invalidation | 00019–00024; F-07 |
+| DIDComm `POST /admin/connections/unblock/{did}` | S | Empty → acknowledgement, then block-state read | UI invalidation | 00019–00024; F-07 |
+| DIDComm `DELETE /admin/connections/{did}` | S | Empty → acknowledgement; scoped list confirms absence | UI invalidation | 00019–00024; F-07 |
+| Resolver `GET /1.0/identifiers/{did}` | Service HTTP, no added UI cookie | Empty → DID document or `{didDocument}`; returned ID must match requested DID | None | 00042; F-08 |
+| Content Signer `GET /internal/tenants/{tenant}` | Runtime service HTTP | Empty → six registered issuer/authorization/credential/nonce/status/schema endpoints | Required before native issuance | 00029; F-06; deployment support |
+| Content Signer `PUT /internal/tenants/{tenant}` | Runtime service HTTP | All six endpoint fields → registration acknowledgement; only when runtime owns registration | Followed by metadata publication delay | 00029; F-06; deployment support |
+| `status.data` request/reply | N | Status reference, index, namespace, group, tenant, request ID → matching `revocated`/`suspended` booleans | `status.data.verify` / `status.data` | 00032, 00040, 00055; F-02/F-03/F-04 |
+| `wellknown.issuer.metadata` request/reply | N | `{tenant_id,request_id}` → matching issuer configurations, format, schema and topic | Same subject/type | 00029, 00033; F-06 |
+| Metadata `<topic>.request` | N | `{tenant_id,group_id,request_id,identifier,payload}`; optional `_ocmIssuance` carries target/validity → matching `{offer,…}` | `issuance.request` | 00029, 00033; F-06 |
+| `ui.events.ocm`, offer publication, invitation observer | N | Scoped invalidation only → authorized HTTP read in the browser | Types and payloads in 2.3 | F-04/F-07; CR01 live-update support |
+| Clearing HTTP sequence (all ten calls in 3.1) | Public discovery, then proof/preauthorized token and Bearer as listed | Signed input selection → OID4VP presentation → token/nonce → one signed credential → native Storage readback | UI progress and invalidation; no native command substitution | F-05; no separate IDM ID supplied by the CR01 row |
+| Explicit external refresh override | S | Operator-defined body; placeholders restricted to path/query → submitted response, not confirmed renewal | Depends on external contract | 00029, 00033; F-06 |
+| Native diagnostic health/OpenAPI and deployment probes | Deployment/operator context | Health/schema/route metadata → diagnostic result, not credential verification | None | N-01/N-05/N-08; no separate endpoint ID in CR01 |
+
+Credential detail exposes `holder:{id,kind,label,key?}`. A key-bound holder without an ID has `id:null`, `kind:"key-binding"`, `label:null` and only declared `kty/crv/kid` metadata; the UI translates the descriptive label at render time. This does not invent a holder or verifier DID. A provenance verifier can be a recorded local actor and service; F-08's DID interpretation still requires agreement.
