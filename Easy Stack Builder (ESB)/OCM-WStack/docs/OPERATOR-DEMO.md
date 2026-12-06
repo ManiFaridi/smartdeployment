@@ -114,7 +114,10 @@ Install → Upload**, select `installable/orce-esb-ocmwstack-12.6.4.tgz`, and
 press **Upload**. On the Nodes tab confirm `orce-esb-ocmwstack` version
 `12.6.4` and one registered node. The image supplies the ORCE theme assets;
 `deployer-settings.js` maps those assets without exposing the data directory.
-Keep port-forward running. Restart it after any deployer Pod replacement.
+Keep port-forward running. Restart it after any deployer Pod replacement or
+`lost connection to pod` error. A local forwarding failure does not itself stop
+the remote installation. Reconnect and inspect the active run before pressing
+**deploy** again.
 
 This route leaves a bootstrap namespace on the target before ESB runs. The
 reserved platform namespaces are still created by ESB; the before receipt
@@ -201,7 +204,27 @@ and audit. Existing environment accounts remain untouched.
 
 Press **test-credentials** only when ready to create disposable data. Its confirmation
 is `CREATE TEST CREDENTIAL`; it issues, accepts and reads back an SD-JWT credential.
-Data is retained: record created IDs. Check Verify against native status/audit.
+It uses a separate generated native test account, so that record need not appear
+in the administrator's UI account. Data is retained: record the test account and
+request ID from the result. For the administrator's browser demonstration:
+
+1. Select **Issue credential**, choose `ComplianceCredential`, enter test claims
+   such as `{"name":"ESB rehearsal"}`, the tenant's `did:web:<host>` and a valid
+   date window. Select **Review and issue**, then **Copy credential offer**.
+2. Select **Receive credential**, paste the offer, **Import offer**, then **Accept**.
+   Require the Storage read-back confirmation. Open **Local credentials → View**
+   and **Verify**. Record the credential ID and actual verdict.
+3. Expand **Renew credential**, enter a later expiry and submit. Copy, import and
+   accept the replacement offer, then inspect its signed expiry and verify it.
+   Creating an offer alone does not complete renewal.
+4. On that disposable replacement, test **Revoke**, then **Verify** again. Require
+   `Revoked` and an invalid overall result. Keep the original active credential
+   for the demonstration. Match the request IDs against **Audit log**.
+
+Offers contain single-use authorization material; do not put their URLs in
+shared screenshots or handover evidence. A valid Signer verdict plus native
+status/date checks does not imply that a separate cryptographic sub-result was
+reported. Preserve the wording actually returned by the UI.
 
 Extract `source/ocm-wstack-source.tar.gz` into a separate work directory. From its
 module directory create a Python venv and install `test/bdd/requirements.txt`.
