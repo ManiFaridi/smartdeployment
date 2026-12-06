@@ -70,6 +70,8 @@ ownership marker and ESB-created namespace, then creates the Secret. It never
 creates namespaces or overwrites an existing Secret. This preserves freshness.
 Use embedded `auths`, not a workstation credential-helper-only config. Confirm
 watcher success; on retry inspect the existing Secret rather than overwriting it.
+Transient API reads are retried up to five times; denied access fails immediately.
+Secret creation is not automatically repeated after an uncertain result.
 
 ## 3. Start ORCE and install the ESB node
 
