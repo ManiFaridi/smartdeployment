@@ -110,7 +110,7 @@ flowchart LR
 | `infrastructure` | ApplicationSets `storage`, `network`, `core`: Envoy Gateway (`envoy-gateway`, EnvoyProxy `envoy`), NATS, Cassandra, Redis, universal resolver, optional ExternalDNS, optional dashboard routes (`esb-dashboard-routes`) |
 | `ocm-wstack` | ApplicationSet `ocm-wstack` (native services), tenant release (default `demotenant`), application ORCE `ocm-orce`, MongoDB `ocm-ui-mongodb`, reconciler `esb-ocm-guard` |
 
-**Native OCM services** (charts pinned in `upstream-lock.json`): Credential Issuance, Credential Retrieval, Credential Verification Service, Crypto Service (assumed to back the Signer; not stated in this repository), Didcomm connector, Dummy Content Signer, Offering Dummy, Policy (TSA policy image `tsa/policy:1.1.2`), Pre-Authorization Bridge, SD-JWT Service, Status List Service, Storage Service, Well-Known Service. The native services remain the system of record for credentials and connections.
+**Native OCM services** (charts pinned in `upstream-lock.json`): Credential Issuance, Credential Retrieval, Credential Verification Service, Crypto Service (used as the runtime Signer at `/v1/credential/verify`; see `flows.json` function `adapters`), Didcomm connector, Dummy Content Signer, Offering Dummy, Policy (TSA policy image `tsa/policy:1.1.2`), Pre-Authorization Bridge, SD-JWT Service, Status List Service, Storage Service, Well-Known Service. The native services remain the system of record for credentials and connections. Deploying Credential Verification Service does not mean the UI's single-credential verification action invokes its OID4VP presentation workflow; see [acceptance boundaries](docs/ACCEPTANCE-BOUNDARIES.md).
 
 **Data stores**
 
@@ -315,7 +315,9 @@ Fixed values: `gatewayRouting: "internal"`, `runtimeEnabled: true`, `tlsMode: "u
 
 Credentials are separate from the configuration: `kubeconfig`, `tlsCertificate`, `tlsPrivateKey`, `dnsToken`, `dnsSecretData`, `editorPassword`, `uiAdminPassword`, `mongoUri` (`mongodb://` or `mongodb+srv://`). CLI options: `--kubeconfig`, `--tls-cert-file`, `--tls-key-file`, `--dns-token-file`, `--dns-secret-file`, `--runtime-credentials-file` (JSON with `editorPassword`, `uiAdminPassword`, optional `mongoUri`), `--credentials`, `--confirm`.
 
-**Known limitation**: `credentialRefreshUrl` **cannot be set** through `normalize_config`. The runtime reads `credentialRefreshUrl` from its generated config, or the environment variable `OCM_CREDENTIAL_REFRESH_URL`. The deployer sets neither, and the chart does not expose the variable. Editor changes on the flow tab are lost on the next pod start, because the init container reinstalls the packaged `flows.json`. `POST /credentials/:id/refresh` therefore returns `503 REFRESH_ENDPOINT_NOT_CONFIGURED` in a standard installation. The Clearing Center endpoint (`clearingCenter.url`) cannot be set either.
+**Credential renewal**: with no external override, `POST /credentials/:id/refresh` uses the native replacement-offer path in `flows.json` function `modules/Issue`. Supply `targetDid`, `validFrom` and `validUntil`; the original credential remains stored and the replacement must be accepted before renewal is complete. An optional CLI `credentialRefreshUrl` is validated and forwarded by `normalize_config`; the runtime also reads `OCM_CREDENTIAL_REFRESH_URL`. That override uses the operator-defined external contract and reports submission, not confirmed renewal. See route 43 in [API-INVENTORY.md](docs/API-INVENTORY.md).
+
+**Clearing endpoint**: optional CLI `clearingCenterUrl` is validated and forwarded to `runtimeConfig.clearingCenter.url`; standalone Helm values can set that runtime key directly. The endpoint must implement the documented Loire protocol. These advanced overrides have no node-editor fields. Editor flow changes are replaced by the packaged flows at the next pod start; use the supported configuration path instead.
 
 ## Secrets and credentials
 
@@ -359,9 +361,11 @@ Credentials are separate from the configuration: `kubeconfig`, `tlsCertificate`,
 
 ## Installing the deployer node
 
+For a complete source-to-demo walkthrough, use [Operator installation and demo](docs/OPERATOR-DEMO.md). For UI-only installation into an empty namespace with existing native infrastructure, use [Standalone UI installation](docs/UI-BUNDLE.md). [Acceptance boundaries](docs/ACCEPTANCE-BOUNDARIES.md) explains what each procedure and test result establishes.
+
 **Requirements**: an ORCE/Node-RED deployer instance with Node-RED ≥ 3.0.0 and Node.js ≥ 18.17.0 (`package.json` engines), running in a Linux container that provides the tools from [Tools and versions](#tools-and-versions). The code does not pin a particular ORCE release for the deployer. Record the tested ORCE version in [Test evidence](#test-evidence). The ORCE that gets deployed is a separate image (`runtimeImage`, default `ecofacis/xfsc-orce:2.0.15`).
 
-1. Download `orce-esb-ocmwstack-12.6.4.tgz` from the release tag. Check it with `sha256sum orce-esb-ocmwstack-12.6.4.tgz` against **the SHA-256 published with that release tag**. The version shown in the editor does not identify the installed bytes.
+1. Use the reviewed `orce-esb-ocmwstack-12.6.4.tgz` and its source commit plus SHA-256. If a release tag and archive have been published, verify against that release's checksum; their availability is not asserted here. Otherwise build the archive from an explicitly agreed commit using [the operator guide](docs/OPERATOR-DEMO.md). The version shown in the editor does not identify the installed bytes.
 2. Install it into the deployer ORCE user directory (the directory that holds `flows.json`, often `/data` or `~/.node-red`):
 
    ```bash
@@ -432,7 +436,7 @@ python test/bdd/run.py --suite core --output /secure/evidence/ionos-core-<date>
 | `core` | 15 | – | UI delivery, live/ready, anonymous denial, session cookie and 24 h expiry, permissions, browsing, clearing configuration, CSRF and scope denial, logout |
 | `credential` | 3 | `OCM_CREDENTIAL_ID` | existing known-valid JSON-LD or SD-JWT credential: detail, native verification, provenance |
 | `clearing` | 1 | `OCM_CLEARING_INPUTS_FILE` (optional `OCM_CLEARING_TIMEOUT`, default 360 s) | file: `{"provider":"gaia-x","credentials":{"gaiax-legal-person":"<id>","gaiax-vat-id":"<id>","gaiax-terms-and-conditions":"<id>"}}`; **creates a credential** |
-| `refresh` | 1 | `OCM_CREDENTIAL_ID`, `OCM_REFRESH_BODY_FILE` | needs a configured refresh endpoint (see limitation in [Configuration reference](#configuration-reference)); may cause reissuance |
+| `refresh` | 1 | `OCM_CREDENTIAL_ID`, `OCM_REFRESH_BODY_FILE` | uses native replacement-offer renewal by default, or an explicitly configured external override; may cause reissuance |
 
 - The test operator must have changed its initial password. It needs `credentials.read`, `credentials.verify`, `credentials.receive`, `credentials.issue`, `relationships.read` and `clearing.request`.
 - TLS validation is always on. For a private CA, set `SSL_CERT_FILE`.
