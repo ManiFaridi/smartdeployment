@@ -19,7 +19,7 @@ Helm charts and npm dependencies still require internet. It is not air-gapped.
 | Self-contained cluster-admin kubeconfig | Platform operator: embedded credentials, no workstation-only file references; check Kubernetes/kubectl compatibility. |
 | New hostname and TLS full chain/private key | DNS operator: e.g. `mani-demo.example.org`; exact certificate coverage. Do not repoint existing IONOS/OSC hosts. |
 | Destination registry | Registry owner: push and cluster pull access for seven included native images. |
-| Linux workstation/VM or Linux Docker engine | Mani: Docker, Python 3, kubectl and Skopeo. Windows can use WSL with Docker integration. |
+| Operator workstation | Mani: Python 3 and kubectl; Skopeo if mirroring images. Route A runs ORCE on the cluster. Route B additionally needs a Linux Docker engine; Windows can use WSL with Docker integration. |
 | New initial UI and application editor passwords | Mani: separate test credentials, at least 12 characters. Not supplied in this package. |
 
 In IONOS, create the managed cluster/node pool, wait for Ready, download kubeconfig
@@ -71,7 +71,55 @@ creates namespaces or overwrites an existing Secret. This preserves freshness.
 Use embedded `auths`, not a workstation credential-helper-only config. Confirm
 watcher success; on retry inspect the existing Secret rather than overwriting it.
 
-## 3. Start the ORCE deployer outside the target cluster
+## 3. Start ORCE and install the ESB node
+
+Choose one bootstrap route. Both use a separate persistent ORCE user directory
+and the same pinned image. The cluster route below supports the browser-led
+rehearsal; the Docker route remains available for an external workstation.
+
+### A. ORCE on the new cluster
+
+Run the before receipt in step 1 **before** creating the bootstrap namespace.
+Install the password-hashing dependency in your Python environment:
+
+```sh
+python3 -m pip install bcrypt==4.3.0
+python3 operator/bootstrap-deployer.py --kubeconfig "$KUBECONFIG" \
+  --cluster-uid ACTUAL_UID_FROM_BEFORE_JSON --username demo-admin \
+  --receipt ../esb-results/bootstrap.json
+```
+
+Enter a new rehearsal password at the two private terminal prompts. The helper
+checks the exact cluster UID, fresh ESB namespaces, Ready nodes and storage;
+then creates `esb-bootstrap`, a 2 GiB PVC and one authenticated ORCE Deployment.
+It does not create a public Service, mount a service-account token, install ESB
+or start deployment. It refuses to overwrite an existing bootstrap namespace.
+If creation stops partway, inspect the receipt and resources before retrying;
+do not remove a working namespace or its PVC just to repeat the helper.
+
+Wait for `bootstrap.json` to record `ready: true`. Starting port-forward while
+the Pod is still Pending can fail even with a Pod-running timeout. Then run:
+
+```sh
+kubectl --kubeconfig "$KUBECONFIG" -n esb-bootstrap port-forward \
+  deployment/orce-deployer 1880:1880 --address=127.0.0.1
+```
+
+Open `http://127.0.0.1:1880/ocm-deployer/` and log in as `demo-admin` with
+the password you entered. In the top-right menu select **Manage palette →
+Install → Upload**, select `installable/orce-esb-ocmwstack-12.6.4.tgz`, and
+press **Upload**. On the Nodes tab confirm `orce-esb-ocmwstack` version
+`12.6.4` and one registered node. The image supplies the ORCE theme assets;
+`deployer-settings.js` maps those assets without exposing the data directory.
+Keep port-forward running. Restart it after any deployer Pod replacement.
+
+This route leaves a bootstrap namespace on the target before ESB runs. The
+reserved platform namespaces are still created by ESB; the before receipt
+proves the target was empty before bootstrap. Allocate node capacity and
+storage for both the deployer and the installed platform. A one-worker
+rehearsal is not a high-availability or production capacity claim.
+
+### B. ORCE on an external Docker host
 
 Use a new volume/container for rehearsal. The pinned ORCE image contains the tools;
 the start script installs this ESB archive, checks tools and starts ORCE. Resolve
@@ -95,7 +143,7 @@ The local rehearsal settings are not a public-facing server configuration.
 Copy `operator/deployment.example.json` to `../esb-private/deployment.json`.
 Replace `REPLACE_BASE_DOMAIN`; set tenant/subdomain/storage class. Copy the
 **nativeImageOverrides object** from the import receipt into that configuration.
-Keep manual DNS, dashboards off and IONOS traffic policy `Cluster`. The runtime
+Keep provider detection `auto`, manual DNS, dashboards off and traffic policy `Cluster`. The runtime
 uses the pinned public ORCE base; application files come from this exact package.
 
 ```sh
@@ -103,9 +151,11 @@ python3 operator/make-flow.py --config ../esb-private/deployment.json \
   --output ../esb-results/esb-flow.json
 ```
 
-Import the flow in ORCE. Open **OCM W-Stack**, category **Easy Stack Builder**.
+In ORCE use **Menu → Import → select a file to import**, select `esb-flow.json`,
+press **Import**, then open the **ESB fresh-cluster rehearsal** tab. Double-click
+**Full ESB on fresh cluster**, type **OCM-W-Stack**, category **Easy Stack Builder**.
 Check **Access → Native image baseline**. Upload kubeconfig, TLS full chain/key
-and enter the two new passwords in credential fields. Press the editor's Deploy
+and enter the two new passwords in credential fields. Press **Done**, then the editor's **Save & Deploy**
 button to save the flow; this does not run cluster deployment. The **deploy Inject
 node** starts installation. No Inject is configured to run automatically.
 
@@ -132,7 +182,10 @@ python3 operator/fresh-cluster.py --kubeconfig "$KUBECONFIG" \
 docker logs esb-mani-deployer > ../esb-results/deployer-console.log 2>&1
 ```
 
-Also retain ESB result/progress and `/data/ocm-deployer-logs`. Review before sharing.
+For route A, use `kubectl --kubeconfig "$KUBECONFIG" -n esb-bootstrap logs
+deployment/orce-deployer` in place of `docker logs`.
+Also retain ESB result/progress and `/data/ocm-deployer-logs`. These retained logs
+contain operation metadata, not raw command output or arguments. Review before sharing.
 Do not export all of `/data`; it includes stored node credentials.
 
 ## 6. Test the new OCM application
