@@ -1,129 +1,194 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# Independent operator installation and demo
+# Full ESB installation on a fresh cluster
 
-Use a prepared existing application for the meeting. Run the independent install
-beforehand, on a dedicated test cluster, and retain its logs. Do not make a live
-meeting depend on cloud provisioning, certificate issuance or image downloads.
-This guide is executable guidance, not a receipt that an independent operator
-has already completed it.
+Start with a new dedicated cluster, present the ESB node in ORCE, deploy the whole
+stack, then present the new OCM application. Rehearse this complete path before
+the meeting. Use a second fresh cluster for a live fresh-install demonstration;
+do not describe the rehearsed cluster as empty. Record actual durations: cloud
+provisioning, image transfer and DNS do not have a guaranteed fixed completion time.
 
-## 1. Identify the exact source
+## 1. Prepare the inputs
 
-Agree the source commit with the reviewer. A merged commit or explicitly accepted
-candidate is required; do not assume an open PR is already in `main`.
+The handover contains `installable/`, `source/`, `operator/`, `images/`, `docs/`,
+the matrix and SHA-256 manifest. It is an online installer: platform images,
+Helm charts and npm dependencies still require internet. It is not air-gapped.
+
+| Input | Owner and check |
+| --- | --- |
+| New IONOS managed cluster | Platform operator/Mani: authorized project, dedicated target, Ready Linux amd64 nodes, LoadBalancer support and dynamic RWO storage. Allocate capacity for all platform/native charts; no universal tested minimum is claimed. |
+| Self-contained cluster-admin kubeconfig | Platform operator: embedded credentials, no workstation-only file references; check Kubernetes/kubectl compatibility. |
+| New hostname and TLS full chain/private key | DNS operator: e.g. `mani-demo.example.org`; exact certificate coverage. Do not repoint existing IONOS/OSC hosts. |
+| Destination registry | Registry owner: push and cluster pull access for seven included native images. |
+| Linux workstation/VM or Linux Docker engine | Mani: Docker, Python 3, kubectl and Skopeo. Windows can use WSL with Docker integration. |
+| New initial UI and application editor passwords | Mani: separate test credentials, at least 12 characters. Not supplied in this package. |
+
+In IONOS, create the managed cluster/node pool, wait for Ready, download kubeconfig
+and identify its storage class. Record cluster ID, region, version, node count/size
+and time. ESB owns `observability`, `security`, `argocd`, `infrastructure`,
+`ocm-wstack` and cluster-scoped resources. **Do not pre-create these namespaces.**
+Tenant teardown does not reset a full cluster. From the extracted handover root:
+
+```sh
+python3 operator/verify-package.py
+mkdir -p ../esb-private ../esb-results
+chmod 700 ../esb-private ../esb-results
+export KUBECONFIG=/absolute/private/new-cluster.yaml
+python3 operator/fresh-cluster.py --kubeconfig "$KUBECONFIG" \
+  --mode before --output ../esb-results/before.json
+```
+
+For a selected non-default storage class add `--storage-class <actual-name>` and
+set the same value in ESB. This read-only check covers freshness/nodes/storage;
+ESB preflight and live validation are still required.
+
+## 2. Import the native image baseline
+
+`images/images-lock.json` records seven source commits/digests; images are Linux
+amd64. Mirror them to your registry without rebuilding. Placeholders must be
+replaced with the operator's real values. Credentials stay in private files.
+
+```sh
+export REGISTRY_AUTH_FILE=/absolute/private/registry-auth.json
+skopeo login --authfile "$REGISTRY_AUTH_FILE" registry.example.org
+python3 operator/import-images.py --images images \
+  --registry registry.example.org --prefix esb-cr01 \
+  --pull-secret esb-native-pull --output ../esb-private/image-overrides.json
+```
+
+The helper preserves and verifies destination digests. `--plan` performs no upload.
+For anonymously readable repositories omit `--pull-secret` and the next step.
+For a private registry, start the watcher in a second terminal **before deploy**:
+
+```sh
+python3 operator/seed-pull-secret.py --kubeconfig "$KUBECONFIG" \
+  --cluster-uid ACTUAL_UID_FROM_BEFORE_JSON --tenant-host mani-demo.example.org \
+  --dockerconfig "$REGISTRY_AUTH_FILE" --name esb-native-pull
+```
+
+Replace the UID and host. It checks cluster identity, waits for the matching ESB
+ownership marker and ESB-created namespace, then creates the Secret. It never
+creates namespaces or overwrites an existing Secret. This preserves freshness.
+Use embedded `auths`, not a workstation credential-helper-only config. Confirm
+watcher success; on retry inspect the existing Secret rather than overwriting it.
+
+## 3. Start the ORCE deployer outside the target cluster
+
+Use a new volume/container for rehearsal. The pinned ORCE image contains the tools;
+the start script installs this ESB archive, checks tools and starts ORCE. Resolve
+tool/version failures before continuing. No privileged mode or Docker socket is
+needed: ESB invokes kubectl/Helm against the uploaded kubeconfig.
+
+```sh
+docker run --name esb-mani-deployer \
+  -p 127.0.0.1:1880:1880 -v esb-mani-deployer-data:/data \
+  -v "$PWD:/handover:ro" --entrypoint bash \
+  ecofacis/xfsc-orce:2.0.15@sha256:cd1ca5f52fb3f907daebc5e1de0dc2032b14d1541b246cedde79b03a47a30973 \
+  /handover/operator/start-deployer.sh
+```
+
+Open `http://127.0.0.1:1880/ocm-deployer/`. On a remote VM keep that binding and
+use `ssh -L 1880:127.0.0.1:1880 <user>@<vm>`. Do not replace a shared deployer.
+The local rehearsal settings are not a public-facing server configuration.
+
+## 4. Import/configure the ESB node
+
+Copy `operator/deployment.example.json` to `../esb-private/deployment.json`.
+Replace `REPLACE_BASE_DOMAIN`; set tenant/subdomain/storage class. Copy the
+**nativeImageOverrides object** from the import receipt into that configuration.
+Keep manual DNS, dashboards off and IONOS traffic policy `Cluster`. The runtime
+uses the pinned public ORCE base; application files come from this exact package.
+
+```sh
+python3 operator/make-flow.py --config ../esb-private/deployment.json \
+  --output ../esb-results/esb-flow.json
+```
+
+Import the flow in ORCE. Open **OCM W-Stack**, category **Easy Stack Builder**.
+Check **Access → Native image baseline**. Upload kubeconfig, TLS full chain/key
+and enter the two new passwords in credential fields. Press the editor's Deploy
+button to save the flow; this does not run cluster deployment. The **deploy Inject
+node** starts installation. No Inject is configured to run automatically.
+
+## 5. Install the entire stack
+
+1. Press **preflight**; require output 1 status `charts-validated`. Resolve any
+   tool, certificate, registry, API or chart error first.
+2. Ensure the private-registry watcher is running if needed. Press **deploy**.
+   Outputs 1/2/3 are result/progress/log. Keep the deployer running.
+3. When progress reports the Envoy LoadBalancer address and DNS records, create
+   only the new host's A (IPv4), AAAA (IPv6) or CNAME (hostname) record. Confirm
+   public resolution and TLS. Do not copy the existing application's address.
+4. If `action-required` reports DNS pending, resolve it and run **deploy** again
+   with the same configuration. Retain the initial result; this is a resumed
+   first install, not a second clean cycle.
+5. Press **validate**. Require `status: ready`, `clusterReady`, `certificateReady`,
+   `gatewayConfigurationReady`, `internetVerified` and UI native readiness true.
+   Investigate every non-Synced/non-Healthy Argo application and failed Pod.
+6. Save receipts:
+
+```sh
+python3 operator/fresh-cluster.py --kubeconfig "$KUBECONFIG" \
+  --mode after --output ../esb-results/after.json
+docker logs esb-mani-deployer > ../esb-results/deployer-console.log 2>&1
+```
+
+Also retain ESB result/progress and `/data/ocm-deployer-logs`. Review before sharing.
+Do not export all of `/data`; it includes stored node credentials.
+
+## 6. Test the new OCM application
+
+Open `https://<new-tenant-host>/orce/`, not the deployer editor. Login and complete
+the required first password change for the new test account. Confirm logout/login,
+reload, EN/DE/FR, credential list/detail, permissions, service health, provenance
+and audit. Existing environment accounts remain untouched.
+
+Press **test-credentials** only when ready to create disposable data. Its confirmation
+is `CREATE TEST CREDENTIAL`; it issues, accepts and reads back an SD-JWT credential.
+Data is retained: record created IDs. Check Verify against native status/audit.
+
+Extract `source/ocm-wstack-source.tar.gz` into a separate work directory. From its
+module directory create a Python venv and install `test/bdd/requirements.txt`.
+Set `OCM_BASE_URL` to the new HTTPS origin without `/orce`, plus `OCM_USERNAME`
+and `OCM_PASSWORD` for the new test account. Then run:
+
+```sh
+python test/bdd/run.py --suite core --output /absolute/esb-results/bdd-core-run1
+```
+
+For the 19 functional scenarios also set `OCM_CREDENTIAL_ID` and
+`OCM_REFRESH_BODY_FILE` (JSON with `targetDid`, `validFrom`, `validUntil`), then
+select `--suite functional`. [LIVE-BDD.md](LIVE-BDD.md) covers the nine cross-OCM
+scenarios with a second OCM and one real Clearing scenario with signed inputs.
+One fresh cluster supplies neither an independent peer nor Clearing credentials.
+Core success alone does not establish all matrix rows. Record browser versions,
+language/keyboard results, operation IDs, audit IDs and any unresolved dependency.
+
+## 7. Meeting route and retries
+
+Show the new cluster's before receipt and source/image manifest. Open the ESB node,
+show configuration, run preflight/deploy, explain the reported phase, show the
+new DNS target, validate, then open the new OCM UI and demonstrate credential
+lifecycle/audit. End with the matrix and specific acceptance decisions.
+
+For a live fresh demonstration reserve a second empty cluster, new hostname,
+matching certificate and separate node configuration. Keep rehearsal evidence as
+a fallback clearly labelled with its date/cluster UID. For a retry use the same
+configuration and deploy; never delete ownership markers/PVCs to force freshness.
+Cluster deletion after evidence retention is a separate operator action, not
+automated by this guide.
+
+## Building from source
 
 ```sh
 git clone https://github.com/eclipse-xfsc/smartdeployment.git
 cd smartdeployment
-git checkout --detach <agreed-commit>
-git rev-parse HEAD
-git status --porcelain
+git fetch origin pull/10/head
+git checkout --detach <agreed-full-commit>
 cd 'Easy Stack Builder (ESB)/OCM-WStack'
 npm pack --ignore-scripts
 sha256sum orce-esb-ocmwstack-12.6.4.tgz
 ```
 
-Replace the placeholder before running. Record commit, clean/dirty state,
-archive hash, `upstream-lock.json`, every native image reference/digest and
-the optional prebuilt runtime image digest. Package version `12.6.4` alone does
-not identify the release. [UI-BUNDLE.md](UI-BUNDLE.md) explains building the
-optional image from `image/Dockerfile` with its dependency lockfile.
-
-## 2. Choose the installation being demonstrated
-
-**Full ESB stack:** provision a new dedicated IONOS Managed Kubernetes cluster
-in the authorized project; OSC is another supported deployment context described
-in the README. Give the deployer a self-contained cluster-admin kubeconfig with
-embedded credentials. Confirm persistent storage, public LoadBalancer support,
-and the [tool and egress prerequisites](../README.md#tools-and-versions).
-Size the node pools for all pinned native and platform charts; the repository
-does not define a universal minimum node size. Reserve a separate test hostname
-and valid certificate. Keep existing application domains and accounts intact.
-
-The full bootstrap owns `observability`, `security`, `argocd`, `infrastructure`
-and `ocm-wstack` plus cluster-scoped resources. An empty namespace alone is not
-an empty full-stack target. An existing ownership marker means resume/update,
-not a fresh installation. Tenant teardown leaves platform resources behind.
-
-**UI-only acceptance:** use a new empty namespace and independently generated UI
-state, reusing the explicitly identified native OCM infrastructure. Follow
-[UI-BUNDLE.md](UI-BUNDLE.md), including native endpoints, routing and secret
-preparation. Record unique namespace, Pod and PVC identities for each cycle.
-This is the appropriate way to demonstrate a clean UI installation; label it
-as UI-only and do not claim a fresh native cluster.
-
-## 3. Install and present the ESB node
-
-Use an existing Linux ORCE/Node-RED deployer whose container has the tools listed
-in the README. Application ORCE and deployer ORCE are separate processes. Install
-the archive in the deployer's actual user directory, then restart that deployer:
-
-```sh
-cd /data  # substitute the deployer user directory if different
-npm install --omit=dev --ignore-scripts --no-audit --no-fund /private/orce-esb-ocmwstack-12.6.4.tgz
-```
-
-Open the deployer editor. Add **OCM W-Stack** from **Easy Stack Builder**.
-Upload the new test cluster kubeconfig and certificate/key; configure provider,
-base domain, tenant, storage class and separate initial UI/editor credentials.
-For IONOS use `externalTrafficPolicy: Cluster`. Use manual DNS unless the
-operator explicitly intends the configured provider to manage the new zone.
-See the exact fields in [Install on IONOS](../README.md#install-on-ionos).
-
-Wire `Inject -> OCM W-Stack`. Set the Inject property **msg.action** (not only
-payload) to `preflight`; expect `charts-validated`. Then inject `deploy`.
-Wire output 1 to results and output 2 to progress. Save output 3 to a private
-file because full deployment logs can contain sensitive operational details.
-When `public-access` reports the gateway address, configure the new test host's
-DNS and let it propagate. Run `validate`: require `status: ready` and all
-reported readiness checks. `action-required` is not a passing install.
-
-Do not install/update the deployer module on the meeting environment without
-recording its existing version and restart impact. A node palette version is
-not proof that the application assets or native images were upgraded.
-
-## 4. Show the actual OCM application
-
-Open `https://<tenant-host>/orce/`. The deployment editor is not the application
-UI. The application flow editor, when enabled, is `/orce/editor/`; do not edit
-flows there during the demo, because packaged flows replace them on restart.
-
-Use a disposable test operator with documented permissions and prepared test
-credentials. Keep existing account passwords unchanged. In a new installation,
-complete the initial password-change flow before automated tests.
-
-Suggested 20-minute sequence:
-
-1. **2 min:** show commit/digests, deployer outputs, healthy native services and
-   the distinction between deployer, application and native services.
-2. **5 min:** login, EN/DE/FR selector, keyboard skip navigation, credential
-   search/filter/detail/raw view and issuer/holder/provenance.
-3. **4 min:** verify an approved fixture; show the native Signer/Status mapping.
-   Revoke only a disposable owned credential; compare native readback and audit.
-4. **4 min:** issue/accept a disposable credential and show the actual receiver.
-   If demonstrating a peer, identify it explicitly; same-tenant loopback is not
-   independent cross-OCM interoperability. Show relationship update/audit.
-5. **2 min:** show Clearing readiness and input selection. Run a real request
-   only with the agreed working provider and valid signed inputs. If blocked,
-   display the precise error and dependency instead of simulating success.
-6. **3 min:** show BDD receipts, installation evidence, docs and the matrix's
-   supplier-delivery/acceptance distinction. Record decisions and owners.
-
-## 5. Retain independent evidence
-
-Follow [LIVE-BDD.md](LIVE-BDD.md) for functional, cross-OCM and real Clearing
-suites, environment inputs and receipts. Functional-only results do not prove
-all matrix rows. Retain source/deployed revisions, image digests, Kubernetes and
-tool versions, timestamps, readiness JSON, sanitized logs, browser versions,
-screenshots and operation/audit IDs. Do not put credentials, kubeconfig or raw
-tokens in evidence archives. Clean up only the test records created by the run.
-
-For three clean UI cycles, use three new namespaces with new UI/Mongo PVCs and
-record native infrastructure reuse. For independent N-01 acceptance, the FACIS
-operator executes the documented install unaided and records identity, date,
-environment and deviations. For complete fresh-stack cycles use new dedicated
-clusters; do not present `install-ui` or tenant teardown as a cluster reset.
-
-If a demo step fails, retain the failure, identify its row and owner, and use
-previous evidence only with its original timestamp and test scope. Do not
-alter acceptance thresholds, existing domains or passwords to manufacture a pass.
+Use the full commit in the handover manifest and verify it after fetch. Version
+12.6.4 alone does not identify this candidate. An open PR is not a merged release.
+See [acceptance boundaries](ACCEPTANCE-BOUNDARIES.md) for retained decisions.

@@ -383,6 +383,14 @@
           Use a separate password of at least 12 characters. Optional dashboards initially use this password with username admin. Later password changes are retained.
         </p>
       </div>
+      <div class="esb-card">
+        <h4>Native image baseline</h4>
+        <div class="form-row">
+          <label for="node-input-nativeImageOverrides">Native images (JSON)</label>
+          <textarea id="node-input-nativeImageOverrides" rows="7" spellcheck="false"></textarea>
+        </div>
+        <p class="esb-note">Leave {} for the pinned upstream defaults. For an agreed candidate, paste the nativeImageOverrides object from the operator image-import receipt. Each image must include its SHA-256 digest. Registry credentials stay in a Kubernetes pull Secret, never in this field.</p>
+      </div>
       <div class="esb-preview">
         The ORCE base image defaults to ecofacis/xfsc-orce:2.0.15. The deployment installs the wallet backend flows and uibuilder UI files into the deployed ORCE instance automatically.
       </div>
@@ -438,6 +446,7 @@
       runtimeEnabled: { value: true },
       runtimeImage: { value: 'ecofacis/xfsc-orce:2.0.15' },
       runtimeServices: { value: '{}' },
+      nativeImageOverrides: { value: '{}', validate: jsonObject },
       orceStorageSize: { value: '3Gi' },
       mongoStorageSize: { value: '5Gi' },
       useExternalMongo: { value: false },

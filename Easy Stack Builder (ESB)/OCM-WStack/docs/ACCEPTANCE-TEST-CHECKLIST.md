@@ -86,7 +86,7 @@ Note: announced maintenance windows of a provider affect the single-replica pods
 
 ## Assisted CR01 review run, 4 December 2026
 
-The review environment at `https://ocm-cr01.leanea.com/orce/` uses DigitalOcean Kubernetes 1.37.2 and a dirty review branch based on `8f17b33a3c4021bb0950a351b6c2d3a18ad0b1b7`. It is not a released tag or either operator-run OSC/IONOS environment above. The separate review bundle records patch hashes, live file hashes, image digests, timestamps and evidence; the blank OSC/IONOS result cells remain unclaimed.
+The historical review environment used a dirty review branch based on `8f17b33a3c4021bb0950a351b6c2d3a18ad0b1b7`. It is not a released tag or either operator-run OSC/IONOS environment above. The separate review bundle records patch hashes, live file hashes, image digests, timestamps and evidence; the blank OSC/IONOS result cells remain unclaimed.
 
 The functional evidence includes 35 Node regressions, six Bash regression scripts, Helm lint/render, live core BDD, credential BDD, native signed valid/tampered/expired/revoked cases, both demo issuance formats, exact Storage readback, EN/DE/FR switching and modal focus checks. Controlled Storage, NATS and UI MongoDB restarts retained records; MongoDB interruption temporarily returned HTTP 500/503. These restarts do not establish the full network-outage/recovery criterion.
 

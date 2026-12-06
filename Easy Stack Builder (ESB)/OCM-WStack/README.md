@@ -290,7 +290,7 @@ T-Systems Open Sovereign Cloud has **no provider-specific logic** in this module
 | `tenantId` | string | `demo-tenant` | in the editor | Tenant name | `^[a-z][a-z0-9_-]{0,39}$`. Native tenant ID and default subdomain. |
 | `tenantRelease` | string | `demotenant` | no | CLI only | DNS label, max 35 characters. Tenant Helm release, TLS Secret `esb-<release>-tls`, ListenerSet name, teardown confirmation. |
 | `tenantSubdomain` | string | `tenantId` (lowercase, `_`→`-`) | no | CLI only | Single DNS label. Tenant host = `<tenantSubdomain>.<domain>`. |
-| `provider` | enum | `auto` | no | Cluster provider | `auto`, `generic`, `hetzner`, `ionos`, `aws`, `azure`, `gcp`, `openstack`, `digitalocean`, `oci`, `scaleway`, `alibaba`. |
+| `provider` | enum | `auto` | no | Cluster provider | `auto`, `generic`, `hetzner`, `ionos`, `aws`, `azure`, `gcp`, `openstack`, `oci`, `scaleway`, `alibaba`. |
 | `storageClass` | string | `""` (cluster default) | no | StorageClass | Must name an existing StorageClass. If empty, exactly one default StorageClass must exist. |
 | `externalDns` | boolean | `false` | no | Manage DNS records | Enables ExternalDNS. |
 | `dnsProvider` | enum | `auto` | no | DNS provider | `auto`, `hetzner`, `ionos`, `custom`. `auto` works only on a Hetzner or IONOS cluster. |
@@ -627,13 +627,14 @@ For a UI-only deployment into an empty namespace with existing native services,
 use [Standalone UI installation](docs/UI-BUNDLE.md). This adds automatic rollback,
 idempotent repeat installation and explicit purge of a disposable UI namespace.
 
-CLI deployment configuration accepts `nativeImageOverrides` for `signer`,
+The node editor and CLI deployment configuration accept `nativeImageOverrides` for `signer`,
 `sdjwt`, `status`, `contentsigner`, `storage`, `didcomm`, and `retrieval`. Each entry supplies `repository`, `name`, and a `tag`
 including `@sha256:<64 lowercase hex characters>`, with an optional existing
 `pullSecrets` Secret name. These opt-in values are merged into native Helm
 overrides for preflight, deployment and repair, so Argo reconciliation preserves
 the selected builds. No review registry or image is enabled by default. Create
 registry credentials in the `ocm-wstack` namespace outside the configuration;
+for a fresh cluster use the timed seed procedure in [the operator guide](docs/OPERATOR-DEMO.md), not a pre-created application namespace;
 never put a registry password in this object. The pinned SD-JWT chart needs the
 generated, image-scoped pull-secret compatibility policy. Selecting a native
 review build is a deviation from F-09's unchanged-image condition; obtain an
